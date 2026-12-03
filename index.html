@@ -15,7 +15,7 @@ main{padding:17px 15px}.eyebrow{font-size:10px;letter-spacing:.18em;color:var(--
 <header><button class="iconbtn" id="back" aria-label="戻る">‹</button><div class="brand"><span class="disc"></span>VINYL LIBRARY</div><button class="iconbtn" id="favTop" aria-label="お気に入り曲">♫</button></header>
 <main>
 <section class="page active" id="homePage">
-<p class="eyebrow">ALBUM DETAILS · LISTEN & DISCOVER</p>
+<p class="eyebrow">ALBUM DETAILS · LISTEN & DISCOVER</p><button class="primary" id="openScanner">▣　レコードを撮影して探す</button>
 <div class="panel"><div class="album"><img class="cover" src="https://upload.wikimedia.org/wikipedia/en/5/5e/Sade_-_Diamond_Life.png" alt="Diamond Life album cover"><div><h1>Diamond Life</h1><div class="artist">Sade</div><div class="meta">▦　1984年<br>♫　Soul / Sophisti-pop<br>◉　Epic Records</div><p class="desc">都会的で洗練されたサウンドと、Sadeの美しい歌声が魅力の名盤。</p></div></div></div>
 <div id="matchNotice"></div>
 <h2 class="section"><span>♫</span> 収録曲</h2><div class="panel" id="tracks"></div>
@@ -52,7 +52,7 @@ function renderList(el,items,mode){el.innerHTML='';if(!items.length){el.innerHTM
 function render(){renderTracks();renderList(document.getElementById('wantedList'),data.wanted,'song');renderList(document.getElementById('favoriteList'),data.favorites,'song');renderList(document.getElementById('albumCollection'),data.albums,'album');const matches=data.wanted.filter(x=>songs.some(s=>s.toLowerCase()===x.title.toLowerCase())&&x.artist.toLowerCase()==='sade');document.getElementById('matchNotice').innerHTML=matches.length?'<div class="match">★ 欲しい曲がこのレコードに '+matches.length+' 曲収録されています。<br>'+matches.map(x=>'・'+x.title).join('<br>')+'</div>':'';document.getElementById('albumFav').classList.toggle('active',data.albums.some(x=>x.title==='Diamond Life'&&x.artist==='Sade'));document.getElementById('albumFav').textContent=data.albums.some(x=>x.title==='Diamond Life'&&x.artist==='Sade')?'♥　コレクション済み':'♡　お気に入り'} 
 function page(id){document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===id));document.querySelectorAll('.bottom button').forEach(b=>b.classList.toggle('sel',b.dataset.page===id));window.scrollTo({top:0,behavior:'smooth'})}
 document.querySelectorAll('.bottom button').forEach(b=>b.onclick=()=>page(b.dataset.page));
-document.getElementById('back').onclick=()=>page('homePage');document.getElementById('favTop').onclick=()=>page('favoritesPage');
+document.getElementById('back').onclick=()=>page('homePage');document.getElementById('openScanner').onclick=()=>page('scannerPage');document.getElementById('favTop').onclick=()=>page('favoritesPage');
 document.getElementById('addSong').onclick=()=>{const title=document.getElementById('songTitle').value.trim(),artist=document.getElementById('songArtist').value.trim();if(!title||!artist){alert('曲名とアーティスト名を入力してください。');return}if(!has(data.favorites,title,artist))data.favorites.push({title,artist});save();document.getElementById('songTitle').value='';document.getElementById('songArtist').value='';render();page('favoritesPage')};
 document.getElementById('shazamHelp').onclick=()=>alert('iPhoneのコントロールセンターに「ミュージック認識」を追加し、曲が流れているときにタップするとShazamで認識できます。認識結果を確認してから「曲を探す」で曲名とアーティストを登録してください。ショートカット連携は今後検証します。');
 document.getElementById('albumFav').onclick=()=>{const exists=data.albums.some(x=>x.title==='Diamond Life'&&x.artist==='Sade');if(exists)data.albums=data.albums.filter(x=>!(x.title==='Diamond Life'&&x.artist==='Sade'));else data.albums.push({title:'Diamond Life',artist:'Sade'});save();render()};
