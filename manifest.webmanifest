@@ -1,0 +1,11 @@
+{
+  "name": "VINYL LIBRARY",
+  "short_name": "VINYL",
+  "description": "レコードを見つけて、聴いて、お気に入りにする。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#10130f",
+  "theme_color": "#10130f",
+  "icons": [{"src":"icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]
+}
