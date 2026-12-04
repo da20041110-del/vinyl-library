@@ -1,0 +1,30 @@
+# VINYL LIBRARY API (Cloudflare Worker)
+
+This folder contains the API worker used by the VINYL LIBRARY PWA.
+
+## Endpoints
+
+- `GET /api/health` — health check.
+- `GET /api/search?query=<text>` — search MusicBrainz release groups.
+
+## Design
+
+- MusicBrainz requests are made server-side with a descriptive User-Agent.
+- A single named Durable Object serializes uncached upstream requests with at least 1.1 seconds between requests.
+- Search responses are cached in Durable Object storage for six hours (up to 200 entries).
+- CORS is restricted to `https://da20041110-del.github.io`.
+- Application query values are not written to logs. Worker logs and traces are disabled in Wrangler configuration.
+- No API key or secret is required.
+
+## Cloudflare Workers Builds
+
+Connect the existing Worker `vinyl-library-api` to this GitHub repository and use:
+
+- Branch: `feature/musicbrainz-worker` for the initial test deployment
+- Root directory: `cloudflare-worker`
+- Build command: leave blank
+- Deploy command: `npm run deploy`
+
+The `package.json` pins Wrangler 4 for repeatable builds. The `wrangler.jsonc` file declares both the `MUSICBRAINZ_QUEUE` binding and the SQLite-backed `MusicBrainzQueue` class. The first deployment provisions the Durable Object namespace. Do not create a second binding manually in the dashboard.
+
+After testing, change the connected branch to `main` only when the tested changes are merged.
