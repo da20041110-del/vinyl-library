@@ -23,8 +23,8 @@ Connect the existing Worker `vinyl-library-api` to this GitHub repository and us
 - Branch: `feature/musicbrainz-worker` for the initial test deployment
 - Root directory: `cloudflare-worker`
 - Build command: leave blank
-- Deploy command: `npx wrangler deploy`
+- Deploy command: `npm run deploy`
 
-The `wrangler.jsonc` file declares both the `MUSICBRAINZ_QUEUE` binding and the SQLite-backed `MusicBrainzQueue` class. The first deployment provisions the Durable Object namespace. Do not create a second binding manually in the dashboard.
+The `package.json` pins Wrangler 4 for repeatable builds. The `wrangler.jsonc` file declares both the `MUSICBRAINZ_QUEUE` binding and the SQLite-backed `MusicBrainzQueue` class. The first deployment provisions the Durable Object namespace. Do not create a second binding manually in the dashboard.
 
 After testing, change the connected branch to `main` only when the tested changes are merged.
