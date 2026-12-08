@@ -6,12 +6,14 @@ This folder contains the API worker used by the VINYL LIBRARY PWA.
 
 - `GET /api/health` — health check.
 - `GET /api/search?query=<text>` — search MusicBrainz release groups.
+- `GET /api/track-search?query=<track>&artist=<optional>` — find vinyl releases containing a matching recording.
 
 ## Design
 
 - MusicBrainz requests are made server-side with a descriptive User-Agent.
 - A single named Durable Object serializes uncached upstream requests with at least 1.1 seconds between requests.
 - Search responses are cached in Durable Object storage for six hours (up to 200 entries).
+- Track search first finds recordings associated with vinyl, then browses their physical release editions and keeps vinyl formats. Results may be incomplete when MusicBrainz has missing data or an unusually large number of matching recordings.
 - CORS is restricted to `https://da20041110-del.github.io`.
 - Application query values are not written to logs. Worker logs and traces are disabled in Wrangler configuration.
 - No API key or secret is required.
