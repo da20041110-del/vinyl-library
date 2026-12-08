@@ -191,7 +191,7 @@ export class MusicBrainzQueue {
     if (!payload || typeof payload.path !== "string" || (!isSearchTask && !isTrackTask && !isSuggestTask && !isLookupTask)) {
       return jsonResponse({ error: "Invalid request." }, 400);
     }
-    if (!/^(artist\/|recording\/|recording\/[0-9a-f-]{36}$|release-group\/|release-group\/[0-9a-f-]{36}$|release\/[0-9a-f-]{36}$)/i.test(payload.path)) {
+    if (!/^(artist\/|recording\/|recording\/[0-9a-f-]{36}$|release-group\/|release-group\/[0-9a-f-]{36}$|release\/|release\/[0-9a-f-]{36}$)/i.test(payload.path)) {
       return jsonResponse({ error: "Invalid MusicBrainz resource." }, 400);
     }
     const task = this.queue.then(() => this.requestMusicBrainz(payload));
