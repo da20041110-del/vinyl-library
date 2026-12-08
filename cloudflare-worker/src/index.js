@@ -232,7 +232,7 @@ export class MusicBrainzQueue {
     const cacheIdentity = isArtistFirst
       ? `search:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}`
       : `${resource}?${params.toString()}`;
-    const cacheKey = `cache:v10:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
+    const cacheKey = `cache:v11:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
     const cached = await this.ctx.storage.get(cacheKey);
     if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS) {
       return jsonResponse({ ...cached.data, cached: true });
@@ -321,73 +321,57 @@ export class MusicBrainzQueue {
 
       const vinylRecords = [];
       const seenReleases = new Set();
-      const seenReleaseGroups = new Set();
-      const releaseGroupDiagnostics = [];
+      const releaseDiagnostics = [];
 
-      // A recording is linked to release groups; each release group can have
-      // multiple physical editions. Browse those editions instead of relying
-      // on the recording browse response, which may omit medium formats.
+      // Browse releases directly by recording MBID. MusicBrainz supports
+      // /release?recording=<recording MBID>; requesting media is essential
+      // so each returned edition includes its physical format.
       for (const recording of prioritizedRecordings.slice(0, 5)) {
         if (!MBID_PATTERN.test(recording.id || "")) continue;
-        const recordingDetail = await this.fetchMusicBrainz(`recording/${recording.id}`, {
-          inc: "release-groups+artist-credits",
+        const releaseResponse = await this.fetchMusicBrainz("release/", {
+          recording: recording.id,
+          limit: "100",
+          inc: "media+artist-credits+labels+release-groups",
           fmt: "json",
         });
-        if (recordingDetail.error) {
-          releaseGroupDiagnostics.push({ recordingId: recording.id, error: true });
+        if (releaseResponse.error) {
+          releaseDiagnostics.push({ recordingId: recording.id, error: true });
           continue;
         }
-        const groups = Array.isArray(recordingDetail.data["release-groups"])
-          ? recordingDetail.data["release-groups"]
-          : [];
-        for (const group of groups) {
-          if (!MBID_PATTERN.test(group.id || "") || seenReleaseGroups.has(group.id)) continue;
-          seenReleaseGroups.add(group.id);
-          const detail = await this.fetchMusicBrainz("release/", {
-            "release-group": group.id,
-            limit: "100",
-            inc: "media+artist-credits+labels",
-            fmt: "json",
+        const releases = Array.isArray(releaseResponse.data.releases) ? releaseResponse.data.releases : [];
+        const formats = releases.flatMap(release => (release.media || []).map(medium => medium.format || "(format missing)"));
+        releaseDiagnostics.push({
+          recordingId: recording.id,
+          releaseCount: releases.length,
+          sampleFormats: formats.slice(0, 10),
+        });
+        for (const release of releases) {
+          const media = Array.isArray(release.media) ? release.media : [];
+          const vinylMedia = media.filter(medium => /vinyl/i.test(String(medium.format || "")));
+          if (!vinylMedia.length || seenReleases.has(release.id)) continue;
+          seenReleases.add(release.id);
+          const group = release["release-group"] || {};
+          vinylRecords.push({
+            id: release.id,
+            title: release.title || "",
+            artist: artistName(release),
+            date: release.date || "",
+            country: release.country || "",
+            barcode: release.barcode || "",
+            status: release.status || "",
+            labels: (release["label-info"] || []).map(info => ({
+              label: info.label?.name || "",
+              catalogNumber: info["catalog-number"] || "",
+            })),
+            formats: vinylMedia.map(medium => medium.format || "Vinyl"),
+            releaseGroup: {
+              id: group.id || "",
+              title: group.title || "",
+              primaryType: group["primary-type"] || "",
+            },
+            matchedTrack: recording.title || "",
+            recordingId: recording.id,
           });
-          if (detail.error) {
-            releaseGroupDiagnostics.push({ releaseGroupId: group.id, title: group.title || "", error: true });
-            continue;
-          }
-          const releases = Array.isArray(detail.data.releases) ? detail.data.releases : [];
-          const formats = releases.flatMap(release => (release.media || []).map(medium => medium.format || "(format missing)"));
-          releaseGroupDiagnostics.push({
-            releaseGroupId: group.id,
-            title: group.title || "",
-            releaseCount: releases.length,
-            sampleFormats: formats.slice(0, 10),
-          });
-          for (const release of releases) {
-            const media = Array.isArray(release.media) ? release.media : [];
-            const vinylMedia = media.filter(medium => /vinyl/i.test(String(medium.format || "")));
-            if (!vinylMedia.length || seenReleases.has(release.id)) continue;
-            seenReleases.add(release.id);
-            vinylRecords.push({
-              id: release.id,
-              title: release.title || "",
-              artist: artistName(release),
-              date: release.date || "",
-              country: release.country || "",
-              barcode: release.barcode || "",
-              status: release.status || "",
-              labels: (release["label-info"] || []).map(info => ({
-                label: info.label?.name || "",
-                catalogNumber: info["catalog-number"] || "",
-              })),
-              formats: vinylMedia.map(medium => medium.format || "Vinyl"),
-              releaseGroup: {
-                id: group.id,
-                title: group.title || "",
-                primaryType: group["primary-type"] || "",
-              },
-              matchedTrack: recording.title || "",
-              recordingId: recording.id,
-            });
-          }
         }
       }
 
@@ -405,7 +389,7 @@ export class MusicBrainzQueue {
           artist: artistName(item),
           score: recordingScore(item),
         })),
-        releaseGroupDiagnostics,
+        releaseDiagnostics,
         searchType: "track-vinyl",
         query: payload.searchQuery || "",
         artist: payload.searchArtist || "",
