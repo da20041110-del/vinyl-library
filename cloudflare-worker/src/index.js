@@ -119,7 +119,7 @@ export default {
         searchMode: "track-vinyl",
         searchQuery: query,
         searchArtist: artist,
-        recordingParams: { query: `recording:"${phrase}"${artistPhrase} AND format:vinyl`, fmt: "json", limit: "100" },
+        recordingParams: { query: `recording:"${phrase}"${artistPhrase}`, fmt: "json", limit: "100" },
       };
     } else if (url.pathname === "/api/search") {
       const query = (url.searchParams.get("query") || "").trim();
