@@ -219,7 +219,7 @@ export class MusicBrainzQueue {
     const cacheIdentity = isArtistFirst
       ? `search:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}`
       : `${resource}?${params.toString()}`;
-    const cacheKey = `cache:v7:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
+    const cacheKey = `cache:v8:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
     const cached = await this.ctx.storage.get(cacheKey);
     if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS) {
       return jsonResponse({ ...cached.data, cached: true });
@@ -300,10 +300,20 @@ export class MusicBrainzQueue {
       }
       const vinylRecords = [];
       const seenReleases = new Set();
+      const normalize = value => String(value || "").toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, " ").trim();
+      const wantedTitle = normalize(payload.searchQuery);
+      const wantedArtist = normalize(payload.searchArtist);
+      const recordingScore = recording => {
+        const title = normalize(recording.title);
+        const artist = normalize(artistName(recording));
+        return (title === wantedTitle ? 1000 : title.startsWith(wantedTitle) ? 300 : 0)
+          + (wantedArtist && artist === wantedArtist ? 500 : wantedArtist && artist.includes(wantedArtist) ? 150 : 0);
+      };
+      const prioritizedRecordings = [...recordings].sort((a, b) => recordingScore(b) - recordingScore(a));
 
-      // Search returns recordings, not physical editions. Look up each matching
-      // recording's releases and keep only editions with a vinyl medium.
-      for (const recording of recordings.slice(0, 20)) {
+      // Search returns recordings, not physical editions. Prioritize exact
+      // title/artist matches before browsing releases, then verify vinyl media.
+      for (const recording of prioritizedRecordings.slice(0, 20)) {
         if (!MBID_PATTERN.test(recording.id || "")) continue;
         const detail = await this.fetchMusicBrainz("release/", { recording: recording.id, limit: "100", inc: "media+artist-credits+labels", fmt: "json" });
         if (detail.error) continue;
@@ -340,11 +350,16 @@ export class MusicBrainzQueue {
       result = {
         count: Number(recordingResponse.data.count || recordings.length),
         recordingCount: recordings.length,
-        processedRecordingCount: Math.min(recordings.length, 20),
-        truncated: recordings.length > 20,
+        processedRecordingCount: Math.min(prioritizedRecordings.length, 20),
+        truncated: prioritizedRecordings.length > 20,
         resultCount: vinylRecords.length,
         results: vinylRecords,
         usedFormatFallback,
+        candidatePreview: prioritizedRecordings.slice(0, 5).map(item => ({
+          title: item.title || "",
+          artist: artistName(item),
+          score: recordingScore(item),
+        })),
         searchType: "track-vinyl",
         query: payload.searchQuery || "",
         artist: payload.searchArtist || "",
