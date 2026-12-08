@@ -179,7 +179,7 @@ async function searchTracks(){
     const result=await response.json();
     if(!response.ok)throw new Error(result.error||'検索に失敗しました。');
     renderTrackResults(result.results||[]);
-    status.textContent=(result.resultCount||0)+'件のレコード盤が見つかりました。'+(result.cached?'（保存済みの検索結果）':'')+' MusicBrainzの登録情報をもとにした結果です。';
+    status.textContent=(result.resultCount||0)+'件のレコード盤が見つかりました。'+(result.truncated?' 一部の候補は次の段階で追加確認します。':'')+(result.cached?'（保存済みの検索結果）':'')+' MusicBrainzの登録情報をもとにした結果です。';
   }catch(error){
     status.textContent='検索できませんでした。通信状況を確認して、少し時間をおいて再度お試しください。';
   }finally{button.disabled=false}
