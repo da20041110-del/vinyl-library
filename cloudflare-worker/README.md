@@ -7,6 +7,7 @@ This folder contains the API worker used by the VINYL LIBRARY PWA.
 - `GET /api/health` — health check.
 - `GET /api/search?query=<text>` — search MusicBrainz release groups.
 - `GET /api/track-search?query=<track>&artist=<optional>` — find vinyl releases containing a matching recording.
+- `GET /api/suggest?type=artist|recording&query=<prefix>` — provide artist and track-name autocomplete suggestions.
 
 ## Design
 
@@ -22,11 +23,11 @@ This folder contains the API worker used by the VINYL LIBRARY PWA.
 
 Connect the existing Worker `vinyl-library-api` to this GitHub repository and use:
 
-- Branch: `feature/musicbrainz-worker` for the initial test deployment
+- Branch: `main` for the production deployment
 - Root directory: `cloudflare-worker`
 - Build command: leave blank
 - Deploy command: `npm run deploy`
 
 The `package.json` pins Wrangler 4 for repeatable builds. The `wrangler.jsonc` file declares both the `MUSICBRAINZ_QUEUE` binding and the SQLite-backed `MusicBrainzQueue` class. The first deployment provisions the Durable Object namespace. Do not create a second binding manually in the dashboard.
 
-After testing, change the connected branch to `main` only when the tested changes are merged.
+The production UI and API should both deploy from `main`. When a change is merged into `main`, Cloudflare Workers Builds should deploy the updated Worker from that branch.
