@@ -247,7 +247,7 @@ export class MusicBrainzQueue {
     const cacheIdentity = isArtistFirst
       ? `search:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}`
       : `${resource}?${params.toString()}`;
-    const cacheKey = `cache:v15:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
+    const cacheKey = `cache:v16:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
     const cached = await this.ctx.storage.get(cacheKey);
     if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS) {
       return jsonResponse({ ...cached.data, cached: true });
@@ -308,14 +308,34 @@ export class MusicBrainzQueue {
       if (recordingResponse.error) return recordingResponse.error;
       let recordings = Array.isArray(recordingResponse.data.recordings) ? recordingResponse.data.recordings : [];
 
-      // Some MusicBrainz recording searches return no hits when the vinyl
-      // format constraint is combined with a track/artist phrase. Retry the
-      // recording lookup without that constraint, then verify each physical
-      // release's medium.format below before returning it.
+      // Broaden sparse results using the underlying artist-name field as well
+      // as the combined credited-artist field used by the primary query.
       let usedFormatFallback = false;
+      let usedArtistNameFallback = false;
+      const candidateIds = new Set(recordings.map(item => item.id).filter(Boolean));
+      const artist = String(payload.searchArtist || "").trim();
+      const title = String(payload.searchQuery || "").trim();
+      if (recordings.length < 30 && artist && title) {
+        const artistNameQuery = `recording:"${escapeLucenePhrase(title)}" AND artistname:"${escapeLucenePhrase(artist)}"`;
+        const artistNameResponse = await this.fetchMusicBrainz("recording/", {
+          query: artistNameQuery,
+          fmt: "json",
+          limit: "100",
+        });
+        if (artistNameResponse.error) return artistNameResponse.error;
+        for (const item of (artistNameResponse.data.recordings || [])) {
+          if (!item.id || candidateIds.has(item.id)) continue;
+          candidateIds.add(item.id);
+          recordings.push(item);
+        }
+        usedArtistNameFallback = true;
+      }
+
+      // If no candidate was found, retry without the vinyl constraint. Every
+      // returned release is still checked for a physical vinyl medium below.
       if (!recordings.length) {
         const fallbackQuery = String(payload.recordingParams?.query || "")
-          .replace(/\s+AND\s+format:vinyl\s*$/i, "");
+          .replace(/\\s+AND\\s+format:vinyl\\s*$/i, "");
         if (fallbackQuery && fallbackQuery !== payload.recordingParams?.query) {
           recordingResponse = await this.fetchMusicBrainz("recording/", {
             ...payload.recordingParams,
@@ -342,7 +362,7 @@ export class MusicBrainzQueue {
       // Browse releases directly by recording MBID. MusicBrainz supports
       // /release?recording=<recording MBID>; requesting media is essential
       // so each returned edition includes its physical format.
-      for (const recording of prioritizedRecordings.slice(0, 20)) {
+      for (const recording of prioritizedRecordings.slice(0, 30)) {
         if (!MBID_PATTERN.test(recording.id || "")) continue;
         const releaseResponse = await this.fetchMusicBrainz("release/", {
           recording: recording.id,
@@ -420,12 +440,12 @@ export class MusicBrainzQueue {
       result = {
         count: Number(recordingResponse.data.count || recordings.length),
         recordingCount: recordings.length,
-        processedRecordingCount: Math.min(prioritizedRecordings.length, 20),
-        truncated: prioritizedRecordings.length > 20,
+        processedRecordingCount: Math.min(prioritizedRecordings.length, 30),
+        truncated: prioritizedRecordings.length > 30,
         resultCount: vinylRecords.length,
         results: vinylRecords,
-        usedFormatFallback,
-        candidatePreview: prioritizedRecordings.slice(0, 20).map(item => ({
+        usedFormatFallback,\n        usedArtistNameFallback,
+        candidatePreview: prioritizedRecordings.slice(0, 30).map(item => ({
           id: item.id || "",
           title: item.title || "",
           artist: artistName(item),
