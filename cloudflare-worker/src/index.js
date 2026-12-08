@@ -336,6 +336,7 @@ export class MusicBrainzQueue {
 
       const vinylRecords = [];
       const seenReleases = new Set();
+      const seenEditions = new Set();
       const releaseDiagnostics = [];
 
       // Browse releases directly by recording MBID. MusicBrainz supports
@@ -378,6 +379,19 @@ export class MusicBrainzQueue {
           if (!vinylMedia.length || seenReleases.has(release.id)) continue;
           seenReleases.add(release.id);
           const group = release["release-group"] || {};
+          const editionSignature = [
+            String(release.barcode || "").trim(),
+            String(release.title || "").toLocaleLowerCase().trim(),
+            String(release.country || "").toUpperCase().trim(),
+            String(release.date || "").trim(),
+            vinylMedia.map(medium => String(medium.format || "Vinyl").toLocaleLowerCase().trim()).sort().join("|"),
+            (release["label-info"] || []).map(info => [
+              info.label?.name || "",
+              info["catalog-number"] || "",
+            ].join(":")).sort().join("|"),
+          ].join("::");
+          if (release.barcode && seenEditions.has(editionSignature)) continue;
+          if (release.barcode) seenEditions.add(editionSignature);
           vinylRecords.push({
             id: release.id,
             title: release.title || "",
@@ -397,6 +411,7 @@ export class MusicBrainzQueue {
               primaryType: group["primary-type"] || "",
             },
             matchedTrack: recording.title || "",
+            matchedTrackArtist: artistName(recording),
             recordingId: recording.id,
           });
         }
