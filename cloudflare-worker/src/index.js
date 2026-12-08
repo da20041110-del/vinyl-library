@@ -119,7 +119,7 @@ export default {
         searchMode: "track-vinyl",
         searchQuery: query,
         searchArtist: artist,
-        recordingParams: { query: `recording:"${phrase}"${artistPhrase}`, fmt: "json", limit: "100" },
+        recordingParams: { query: `recording:"${phrase}"${artistPhrase} AND format:vinyl`, fmt: "json", limit: "100" },
       };
     } else if (url.pathname === "/api/search") {
       const query = (url.searchParams.get("query") || "").trim();
@@ -219,7 +219,7 @@ export class MusicBrainzQueue {
     const cacheIdentity = isArtistFirst
       ? `search:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}`
       : `${resource}?${params.toString()}`;
-    const cacheKey = `cache:v4:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
+    const cacheKey = `cache:v5:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
     const cached = await this.ctx.storage.get(cacheKey);
     if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS) {
       return jsonResponse({ ...cached.data, cached: true });
