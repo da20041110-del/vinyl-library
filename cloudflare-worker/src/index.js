@@ -149,7 +149,7 @@ export class MusicBrainzQueue {
   async requestMusicBrainz(payload) {
     const params = new URLSearchParams(payload.params);
     const resource = payload.path.replace(/^\/+/, "");
-    const cacheKey = `cache:${resource}?${params.toString()}`;
+    const cacheKey = `cache:v2:${resource}?${params.toString()}`;
     const cached = await this.ctx.storage.get(cacheKey);
     if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS) {
       return jsonResponse({ ...cached.data, cached: true });
