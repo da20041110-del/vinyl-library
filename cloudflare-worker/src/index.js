@@ -219,7 +219,7 @@ export class MusicBrainzQueue {
     const cacheIdentity = isArtistFirst
       ? `search:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}`
       : `${resource}?${params.toString()}`;
-    const cacheKey = `cache:v5:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
+    const cacheKey = `cache:v6:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
     const cached = await this.ctx.storage.get(cacheKey);
     if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS) {
       return jsonResponse({ ...cached.data, cached: true });
@@ -276,9 +276,28 @@ export class MusicBrainzQueue {
       }
       result = { suggestions, count: Number(response.data.count || suggestions.length) };
     } else if (payload.searchMode === "track-vinyl" && resource === "recording/") {
-      const recordingResponse = await this.fetchMusicBrainz("recording/", payload.recordingParams || {});
+      let recordingResponse = await this.fetchMusicBrainz("recording/", payload.recordingParams || {});
       if (recordingResponse.error) return recordingResponse.error;
-      const recordings = Array.isArray(recordingResponse.data.recordings) ? recordingResponse.data.recordings : [];
+      let recordings = Array.isArray(recordingResponse.data.recordings) ? recordingResponse.data.recordings : [];
+
+      // Some MusicBrainz recording searches return no hits when the vinyl
+      // format constraint is combined with a track/artist phrase. Retry the
+      // recording lookup without that constraint, then verify each physical
+      // release's medium.format below before returning it.
+      let usedFormatFallback = false;
+      if (!recordings.length) {
+        const fallbackQuery = String(payload.recordingParams?.query || "")
+          .replace(/\\s+AND\\s+format:vinyl\\s*$/i, "");
+        if (fallbackQuery && fallbackQuery !== payload.recordingParams?.query) {
+          recordingResponse = await this.fetchMusicBrainz("recording/", {
+            ...payload.recordingParams,
+            query: fallbackQuery,
+          });
+          if (recordingResponse.error) return recordingResponse.error;
+          recordings = Array.isArray(recordingResponse.data.recordings) ? recordingResponse.data.recordings : [];
+          usedFormatFallback = true;
+        }
+      }
       const vinylRecords = [];
       const seenReleases = new Set();
 
@@ -325,6 +344,7 @@ export class MusicBrainzQueue {
         truncated: recordings.length > 20,
         resultCount: vinylRecords.length,
         results: vinylRecords,
+        usedFormatFallback,
         searchType: "track-vinyl",
         query: payload.searchQuery || "",
         artist: payload.searchArtist || "",
