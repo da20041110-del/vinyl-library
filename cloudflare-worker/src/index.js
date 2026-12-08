@@ -31,21 +31,50 @@ function artistName(item) {
 }
 
 function rankReleaseGroups(items, query) {
-  const normalized = query.toLocaleLowerCase();
+  const normalized = query.toLocaleLowerCase().trim();
+  const secondaryPenalties = {
+    "compilation": 300,
+    "live": 220,
+    "soundtrack": 180,
+    "remix": 180,
+    "dj-mix": 200,
+    "demo": 170,
+    "mixtape/street": 160,
+    "field recording": 150,
+    "interview": 150,
+    "spokenword": 150,
+    "audiobook": 150,
+    "audio drama": 150,
+    "karaoke": 150,
+  };
+
   return items.map(item => {
     const artist = artistName(item);
     const title = (item.title || "").toLocaleLowerCase();
     const artistLower = artist.toLocaleLowerCase();
+    const secondaryTypes = (item["secondary-types"] || []).map(type => String(type).toLocaleLowerCase());
     let relevance = 0;
-    if (artistLower === normalized) relevance = 500;
-    else if (artistLower.includes(normalized)) relevance = 400;
-    else if (title === normalized) relevance = 300;
-    else if (title.includes(normalized)) relevance = 200;
-    if (item["primary-type"] === "Album") relevance += 20;
-    else if (item["primary-type"] === "EP") relevance += 10;
-    if ((item.releases || []).some(release => release.status === "Official")) relevance += 5;
+
+    // Match strength: exact artist > artist partial > exact title > title partial.
+    if (artistLower === normalized) relevance = 1000;
+    else if (artistLower.includes(normalized)) relevance = 700;
+    else if (title === normalized) relevance = 600;
+    else if (title.includes(normalized)) relevance = 400;
+
+    // Prefer standard studio albums, then EPs. Penalize special release types.
+    if (item["primary-type"] === "Album") relevance += 100;
+    else if (item["primary-type"] === "EP") relevance += 70;
+    else if (item["primary-type"] === "Single") relevance += 40;
+
+    for (const type of secondaryTypes) relevance -= secondaryPenalties[type] || 0;
+    if ((item.releases || []).some(release => release.status === "Official")) relevance += 10;
+
     return { ...item, artist, relevance };
-  }).sort((a, b) => b.relevance - a.relevance || (b.score || 0) - (a.score || 0));
+  }).sort((a, b) =>
+    b.relevance - a.relevance ||
+    (b.score || 0) - (a.score || 0) ||
+    String(a["first-release-date"] || "").localeCompare(String(b["first-release-date"] || ""))
+  );
 }
 
 function allowedLookup(path) {
