@@ -94,7 +94,21 @@ export default {
     if (request.method !== "GET") return jsonResponse({ error: "Method not allowed." }, 405, headers);
 
     let task;
-    if (url.pathname === "/api/search") {
+    if (url.pathname === "/api/track-search") {
+      const query = (url.searchParams.get("query") || "").trim();
+      const artist = (url.searchParams.get("artist") || "").trim();
+      if (!query) return jsonResponse({ error: "曲名を入力してください。" }, 400, headers);
+      if (query.length > 120 || artist.length > 120) return jsonResponse({ error: "検索語は120文字以内にしてください。" }, 400, headers);
+      const phrase = escapeLucenePhrase(query);
+      const artistPhrase = artist ? ` AND artist:"${escapeLucenePhrase(artist)}"` : "";
+      task = {
+        path: "recording/",
+        searchMode: "track-vinyl",
+        searchQuery: query,
+        searchArtist: artist,
+        recordingParams: { query: `recording:"${phrase}"${artistPhrase} AND format:vinyl`, fmt: "json", limit: "100" },
+      };
+    } else if (url.pathname === "/api/search") {
       const query = (url.searchParams.get("query") || "").trim();
       if (!query) return jsonResponse({ error: "検索語を入力してください。" }, 400, headers);
       if (query.length > 120) return jsonResponse({ error: "検索語は120文字以内にしてください。" }, 400, headers);
@@ -143,8 +157,10 @@ export class MusicBrainzQueue {
     const isSearchTask = payload?.searchMode === "artist-first"
       && payload.artistParams && typeof payload.artistParams === "object"
       && payload.titleParams && typeof payload.titleParams === "object";
+    const isTrackTask = payload?.searchMode === "track-vinyl"
+      && payload.recordingParams && typeof payload.recordingParams === "object";
     const isLookupTask = payload?.params && typeof payload.params === "object";
-    if (!payload || typeof payload.path !== "string" || (!isSearchTask && !isLookupTask)) {
+    if (!payload || typeof payload.path !== "string" || (!isSearchTask && !isTrackTask && !isLookupTask)) {
       return jsonResponse({ error: "Invalid request." }, 400);
     }
     if (!/^(artist\/|release-group\/|release-group\/[0-9a-f-]{36}$|release\/[0-9a-f-]{36}$)/i.test(payload.path)) {
@@ -188,7 +204,7 @@ export class MusicBrainzQueue {
     const cacheIdentity = isArtistFirst
       ? `search:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}`
       : `${resource}?${params.toString()}`;
-    const cacheKey = `cache:v3:${cacheIdentity}`;
+    const cacheKey = `cache:v4:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
     const cached = await this.ctx.storage.get(cacheKey);
     if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS) {
       return jsonResponse({ ...cached.data, cached: true });
@@ -228,6 +244,59 @@ export class MusicBrainzQueue {
         results: ranked,
         searchType,
         matchedArtist,
+      };
+    } else if (payload.searchMode === "track-vinyl" && resource === "recording/") {
+      const recordingResponse = await this.fetchMusicBrainz("recording/", payload.recordingParams || {});
+      if (recordingResponse.error) return recordingResponse.error;
+      const recordings = Array.isArray(recordingResponse.data.recordings) ? recordingResponse.data.recordings : [];
+      const vinylRecords = [];
+      const seenReleases = new Set();
+
+      // Search returns recordings, not physical editions. Look up each matching
+      // recording's releases and keep only editions with a vinyl medium.
+      for (const recording of recordings.slice(0, 12)) {
+        if (!MBID_PATTERN.test(recording.id || "")) continue;
+        const detail = await this.fetchMusicBrainz(`recording/${recording.id}`, { inc: "releases", fmt: "json" });
+        if (detail.error) continue;
+        const releases = Array.isArray(detail.data.releases) ? detail.data.releases : [];
+        for (const release of releases) {
+          const media = Array.isArray(release.media) ? release.media : [];
+          const vinylMedia = media.filter(medium => /vinyl/i.test(String(medium.format || "")));
+          if (!vinylMedia.length || seenReleases.has(release.id)) continue;
+          seenReleases.add(release.id);
+          vinylRecords.push({
+            id: release.id,
+            title: release.title || "",
+            artist: artistName(release),
+            date: release.date || "",
+            country: release.country || "",
+            barcode: release.barcode || "",
+            status: release.status || "",
+            labels: (release["label-info"] || []).map(info => ({
+              label: info.label?.name || "",
+              catalogNumber: info["catalog-number"] || "",
+            })),
+            formats: vinylMedia.map(medium => medium.format || "Vinyl"),
+            releaseGroup: release["release-group"] ? {
+              id: release["release-group"].id || "",
+              title: release["release-group"].title || "",
+              primaryType: release["release-group"]["primary-type"] || "",
+            } : null,
+            matchedTrack: recording.title || "",
+            recordingId: recording.id,
+          });
+        }
+      }
+
+      result = {
+        count: Number(recordingResponse.data.count || recordings.length),
+        recordingCount: recordings.length,
+        resultCount: vinylRecords.length,
+        results: vinylRecords,
+        searchType: "track-vinyl",
+        query: payload.searchQuery || "",
+        artist: payload.searchArtist || "",
+        note: "MusicBrainzに登録されたレコード盤の情報です。未登録の盤は表示されない場合があります。",
       };
     } else {
       const response = await this.fetchMusicBrainz(resource, params);
