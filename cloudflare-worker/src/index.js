@@ -247,7 +247,7 @@ export class MusicBrainzQueue {
     const cacheIdentity = isArtistFirst
       ? `search:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}`
       : `${resource}?${params.toString()}`;
-    const cacheKey = `cache:v13:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
+    const cacheKey = `cache:v14:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
     const cached = await this.ctx.storage.get(cacheKey);
     if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS) {
       return jsonResponse({ ...cached.data, cached: true });
@@ -341,7 +341,7 @@ export class MusicBrainzQueue {
       // Browse releases directly by recording MBID. MusicBrainz supports
       // /release?recording=<recording MBID>; requesting media is essential
       // so each returned edition includes its physical format.
-      for (const recording of prioritizedRecordings.slice(0, 5)) {
+      for (const recording of prioritizedRecordings.slice(0, 20)) {
         if (!MBID_PATTERN.test(recording.id || "")) continue;
         const releaseResponse = await this.fetchMusicBrainz("release/", {
           recording: recording.id,
@@ -405,12 +405,12 @@ export class MusicBrainzQueue {
       result = {
         count: Number(recordingResponse.data.count || recordings.length),
         recordingCount: recordings.length,
-        processedRecordingCount: Math.min(prioritizedRecordings.length, 5),
-        truncated: prioritizedRecordings.length > 5,
+        processedRecordingCount: Math.min(prioritizedRecordings.length, 20),
+        truncated: prioritizedRecordings.length > 20,
         resultCount: vinylRecords.length,
         results: vinylRecords,
         usedFormatFallback,
-        candidatePreview: prioritizedRecordings.slice(0, 5).map(item => ({
+        candidatePreview: prioritizedRecordings.slice(0, 20).map(item => ({
           id: item.id || "",
           title: item.title || "",
           artist: artistName(item),
