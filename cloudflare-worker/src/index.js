@@ -254,9 +254,9 @@ export class MusicBrainzQueue {
 
       // Search returns recordings, not physical editions. Look up each matching
       // recording's releases and keep only editions with a vinyl medium.
-      for (const recording of recordings.slice(0, 12)) {
+      for (const recording of recordings.slice(0, 20)) {
         if (!MBID_PATTERN.test(recording.id || "")) continue;
-        const detail = await this.fetchMusicBrainz(`recording/${recording.id}`, { inc: "releases", fmt: "json" });
+        const detail = await this.fetchMusicBrainz(`recording/${recording.id}`, { inc: "releases+media+artist-credits+labels", fmt: "json" });
         if (detail.error) continue;
         const releases = Array.isArray(detail.data.releases) ? detail.data.releases : [];
         for (const release of releases) {
@@ -291,6 +291,8 @@ export class MusicBrainzQueue {
       result = {
         count: Number(recordingResponse.data.count || recordings.length),
         recordingCount: recordings.length,
+        processedRecordingCount: Math.min(recordings.length, 20),
+        truncated: recordings.length > 20,
         resultCount: vinylRecords.length,
         results: vinylRecords,
         searchType: "track-vinyl",
