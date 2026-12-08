@@ -157,9 +157,57 @@ function renderTrackResults(items){
     yt.href='https://www.youtube.com/results?search_query='+encodeURIComponent((item.artist||'')+' '+(item.matchedTrack||document.getElementById('trackQuery').value)+' official audio');
     yt.target='_blank';
     yt.rel='noopener';
-    card.append(title,meta,track,yt);
+    const detailButton=document.createElement('button');
+    detailButton.className='smallbtn';
+    detailButton.style.marginTop='10px';
+    detailButton.textContent='収録曲を表示';
+    const trackList=document.createElement('div');
+    trackList.className='release-tracks';
+    detailButton.onclick=()=>loadReleaseTracks(item.id, item.artist||'', trackList, detailButton);
+    card.append(title,meta,track,yt,detailButton,trackList);
     el.append(card);
   });
+}
+async function loadReleaseTracks(releaseId, artist, container, button){
+  if(!releaseId)return;
+  button.disabled=true;
+  button.textContent='収録曲を読み込み中…';
+  try{
+    const response=await fetch(MUSICBRAINZ_API+'/api/release/'+encodeURIComponent(releaseId),{
+      headers:{'Accept':'application/json'},cache:'no-store',signal:AbortSignal.timeout(30000)
+    });
+    const release=await response.json();
+    if(!response.ok)throw new Error(release.error||'収録曲を取得できませんでした。');
+    container.innerHTML='';
+    const tracks=(release.media||[]).flatMap(medium=>(medium.tracks||[]).map(track=>({
+      title:track.title||track.recording?.title||'曲名不明',
+      position:track.position||'',
+      medium:medium.position||''
+    })));
+    if(!tracks.length){
+      container.textContent='この盤の収録曲情報はMusicBrainzに登録されていません。';
+    }else{
+      tracks.forEach((track,index)=>{
+        const row=document.createElement('div');
+        row.className='rowitem';
+        const name=document.createElement('span');
+        name.className='muted';
+        name.textContent=(track.medium?'Disc '+track.medium+' · ':'')+(track.position||index+1)+'. '+track.title;
+        const link=document.createElement('a');
+        link.className='smallbtn';
+        link.textContent='YouTube';
+        link.href='https://www.youtube.com/results?search_query='+encodeURIComponent(artist+' '+track.title+' official audio');
+        link.target='_blank';
+        link.rel='noopener';
+        row.append(name,link);
+        container.append(row);
+      });
+    }
+    button.textContent='収録曲を再表示';
+  }catch(error){
+    container.textContent='収録曲を読み込めませんでした。時間をおいて再度お試しください。';
+    button.textContent='収録曲を再読み込み';
+  }finally{button.disabled=false}
 }
 async function searchTracks(){
   const query=document.getElementById('trackQuery').value.trim();
