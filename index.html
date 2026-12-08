@@ -261,7 +261,8 @@ async function searchTracks(){
       :'検索できませんでした。通信状況または検索サーバーの状態を確認して、時間をおいて再度お試しください。';
   }finally{
     button.disabled=false;
-    if(searchSucceeded)renderTrackFavoriteAction(query,artist);
+    const hasResults=searchSucceeded && document.querySelectorAll('#trackResults .track-result').length>0;
+    if(hasResults)renderTrackFavoriteAction(query,artist);
     else document.getElementById('trackFavoriteAction').innerHTML='';
   }
 }
