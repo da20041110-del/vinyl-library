@@ -453,7 +453,7 @@ export class MusicBrainzQueue {
         const releaseCandidates = Array.isArray(releaseSearchResponse.data.releases)
           ? releaseSearchResponse.data.releases
           : [];
-        const normalizedTitle = title.toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, " ").trim();
+        const normalizedTitle = title.toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
         for (const candidate of releaseCandidates.slice(0, 25)) {
           if (!MBID_PATTERN.test(candidate.id || "") || seenReleases.has(candidate.id)) continue;
           const detailResponse = await this.fetchMusicBrainz(`release/${candidate.id}`, {
@@ -467,7 +467,7 @@ export class MusicBrainzQueue {
           if (!vinylMedia.length) continue;
           const matchingTracks = vinylMedia.flatMap(medium => (medium.tracks || []).filter(track => {
             const trackTitle = String(track.title || track.recording?.title || "")
-              .toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, " ").trim();
+              .toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
             return trackTitle === normalizedTitle || trackTitle.includes(normalizedTitle) || normalizedTitle.includes(trackTitle);
           }).map(track => ({ track, medium })));
           if (!matchingTracks.length) continue;
