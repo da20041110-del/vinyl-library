@@ -219,7 +219,7 @@ export class MusicBrainzQueue {
     const cacheIdentity = isArtistFirst
       ? `search:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}`
       : `${resource}?${params.toString()}`;
-    const cacheKey = `cache:v8:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
+    const cacheKey = `cache:v9:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
     const cached = await this.ctx.storage.get(cacheKey);
     if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS) {
       return jsonResponse({ ...cached.data, cached: true });
@@ -300,6 +300,7 @@ export class MusicBrainzQueue {
       }
       const vinylRecords = [];
       const seenReleases = new Set();
+      const releaseBrowseDiagnostics = [];
       const normalize = value => String(value || "").toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, " ").trim();
       const wantedTitle = normalize(payload.searchQuery);
       const wantedArtist = normalize(payload.searchArtist);
@@ -316,8 +317,18 @@ export class MusicBrainzQueue {
       for (const recording of prioritizedRecordings.slice(0, 20)) {
         if (!MBID_PATTERN.test(recording.id || "")) continue;
         const detail = await this.fetchMusicBrainz("release/", { recording: recording.id, limit: "100", inc: "media+artist-credits+labels", fmt: "json" });
-        if (detail.error) continue;
+        if (detail.error) {
+          releaseBrowseDiagnostics.push({ recordingId: recording.id, title: recording.title || "", artist: artistName(recording), error: true });
+          continue;
+        }
         const releases = Array.isArray(detail.data.releases) ? detail.data.releases : [];
+        releaseBrowseDiagnostics.push({
+          recordingId: recording.id,
+          title: recording.title || "",
+          artist: artistName(recording),
+          releaseCount: releases.length,
+          sampleFormats: releases.slice(0, 3).flatMap(release => (release.media || []).map(medium => medium.format || "(format missing)")).slice(0, 6),
+        });
         for (const release of releases) {
           const media = Array.isArray(release.media) ? release.media : [];
           const vinylMedia = media.filter(medium => /vinyl/i.test(String(medium.format || "")));
@@ -356,10 +367,12 @@ export class MusicBrainzQueue {
         results: vinylRecords,
         usedFormatFallback,
         candidatePreview: prioritizedRecordings.slice(0, 5).map(item => ({
+          id: item.id || "",
           title: item.title || "",
           artist: artistName(item),
           score: recordingScore(item),
         })),
+        releaseBrowseDiagnostics,
         searchType: "track-vinyl",
         query: payload.searchQuery || "",
         artist: payload.searchArtist || "",
