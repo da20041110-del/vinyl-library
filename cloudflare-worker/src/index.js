@@ -99,8 +99,13 @@ export default {
       if (!query) return jsonResponse({ error: "検索語を入力してください。" }, 400, headers);
       if (query.length > 120) return jsonResponse({ error: "検索語は120文字以内にしてください。" }, 400, headers);
       const phrase = escapeLucenePhrase(query);
-      const luceneQuery = `artist:"${phrase}" OR releasegroup:"${phrase}"`;
-      task = { path: "release-group/", params: { query: luceneQuery, fmt: "json", limit: "25" }, searchQuery: query };
+      task = {
+        path: "release-group/",
+        searchMode: "artist-first",
+        searchQuery: query,
+        artistParams: { query: `artist:"${phrase}"`, fmt: "json", limit: "5" },
+        titleParams: { query: `releasegroup:"${phrase}"`, fmt: "json", limit: "25" },
+      };
     } else {
       const lookup = allowedLookup(url.pathname.replace(/^\/api/, ""));
       if (!lookup) return jsonResponse({ error: "Not found." }, 404, headers);
@@ -138,7 +143,7 @@ export class MusicBrainzQueue {
     if (!payload || typeof payload.path !== "string" || !payload.params || typeof payload.params !== "object") {
       return jsonResponse({ error: "Invalid request." }, 400);
     }
-    if (!/^(release-group\/|release-group\/[0-9a-f-]{36}$|release\/[0-9a-f-]{36}$)/i.test(payload.path)) {
+    if (!/^(artist\/|release-group\/|release-group\/[0-9a-f-]{36}$|release\/[0-9a-f-]{36}$)/i.test(payload.path)) {
       return jsonResponse({ error: "Invalid MusicBrainz resource." }, 400);
     }
     const task = this.queue.then(() => this.requestMusicBrainz(payload));
@@ -146,22 +151,14 @@ export class MusicBrainzQueue {
     return task;
   }
 
-  async requestMusicBrainz(payload) {
-    const params = new URLSearchParams(payload.params);
-    const resource = payload.path.replace(/^\/+/, "");
-    const cacheKey = `cache:v2:${resource}?${params.toString()}`;
-    const cached = await this.ctx.storage.get(cacheKey);
-    if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS) {
-      return jsonResponse({ ...cached.data, cached: true });
-    }
-
+  async fetchMusicBrainz(resource, params) {
     const lastRequestAt = (await this.ctx.storage.get("lastRequestAt")) || 0;
     const waitMs = Math.max(0, lastRequestAt + MIN_INTERVAL_MS - Date.now());
     if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs));
     await this.ctx.storage.put("lastRequestAt", Date.now());
 
     const apiUrl = new URL(resource, MUSICBRAINZ_BASE);
-    apiUrl.search = params.toString();
+    apiUrl.search = new URLSearchParams(params).toString();
     let response;
     try {
       response = await fetch(apiUrl, {
@@ -169,19 +166,75 @@ export class MusicBrainzQueue {
         signal: AbortSignal.timeout(20000),
       });
     } catch {
-      return jsonResponse({ error: "MusicBrainzに接続できませんでした。時間をおいて再度お試しください。" }, 502);
+      return { error: jsonResponse({ error: "MusicBrainzに接続できませんでした。時間をおいて再度お試しください。" }, 502) };
     }
-    if (response.status === 503) return jsonResponse({ error: "MusicBrainzが混み合っています。少し待ってから再度お試しください。" }, 503);
-    if (!response.ok) return jsonResponse({ error: "MusicBrainzから正常な応答がありませんでした。", status: response.status }, 502);
-
-    let data;
-    try { data = await response.json(); } catch { return jsonResponse({ error: "MusicBrainzの応答を読み取れませんでした。" }, 502); }
-
-    let result = data;
-    if (resource === "release-group/") {
-      const results = rankReleaseGroups(Array.isArray(data["release-groups"]) ? data["release-groups"] : [], payload.searchQuery || "");
-      result = { count: Number(data.count ?? data["release-group-count"] ?? results.length), results };
+    if (response.status === 503) return { error: jsonResponse({ error: "MusicBrainzが混み合っています。少し待ってから再度お試しください。" }, 503) };
+    if (!response.ok) return { error: jsonResponse({ error: "MusicBrainzから正常な応答がありませんでした。", status: response.status }, 502) };
+    try {
+      return { data: await response.json() };
+    } catch {
+      return { error: jsonResponse({ error: "MusicBrainzの応答を読み取れませんでした。" }, 502) };
     }
+  }
+
+  async requestMusicBrainz(payload) {
+    const resource = payload.path.replace(/^\\/+/, "");
+    const isArtistFirst = payload.searchMode === "artist-first" && resource === "release-group/";
+    const params = new URLSearchParams(payload.params || {});
+    const cacheIdentity = isArtistFirst
+      ? `search:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}`
+      : `${resource}?${params.toString()}`;
+    const cacheKey = `cache:v3:${cacheIdentity}`;
+    const cached = await this.ctx.storage.get(cacheKey);
+    if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS) {
+      return jsonResponse({ ...cached.data, cached: true });
+    }
+
+    let result;
+    if (isArtistFirst) {
+      // Resolve an exact artist name first. This prevents same-titled releases
+      // by unrelated artists from crowding the result list.
+      const artistResponse = await this.fetchMusicBrainz("artist/", payload.artistParams || {});
+      if (artistResponse.error) return artistResponse.error;
+      const artists = Array.isArray(artistResponse.data.artists) ? artistResponse.data.artists : [];
+      const normalizedQuery = String(payload.searchQuery || "").toLocaleLowerCase().trim();
+      const exactArtist = artists.find(artist =>
+        String(artist.name || "").toLocaleLowerCase().trim() === normalizedQuery
+      );
+
+      let releaseParams;
+      let matchedArtist = null;
+      let searchType = "title";
+      if (exactArtist && MBID_PATTERN.test(exactArtist.id || "")) {
+        releaseParams = { query: `arid:${exactArtist.id}`, fmt: "json", limit: "25" };
+        matchedArtist = { id: exactArtist.id, name: exactArtist.name };
+        searchType = "artist";
+      } else {
+        releaseParams = payload.titleParams || {};
+      }
+
+      const releaseResponse = await this.fetchMusicBrainz("release-group/", releaseParams);
+      if (releaseResponse.error) return releaseResponse.error;
+      const groups = Array.isArray(releaseResponse.data["release-groups"])
+        ? releaseResponse.data["release-groups"]
+        : [];
+      const ranked = rankReleaseGroups(groups, searchType === "artist" ? matchedArtist.name : payload.searchQuery || "");
+      result = {
+        count: Number(releaseResponse.data.count ?? releaseResponse.data["release-group-count"] ?? ranked.length),
+        results: ranked,
+        searchType,
+        matchedArtist,
+      };
+    } else {
+      const response = await this.fetchMusicBrainz(resource, params);
+      if (response.error) return response.error;
+      result = response.data;
+      if (resource === "release-group/") {
+        const results = rankReleaseGroups(Array.isArray(result["release-groups"]) ? result["release-groups"] : [], payload.searchQuery || "");
+        result = { count: Number(result.count ?? result["release-group-count"] ?? results.length), results };
+      }
+    }
+
     await this.ctx.storage.put(cacheKey, { savedAt: Date.now(), data: result });
     await this.pruneCache();
     return jsonResponse({ ...result, cached: false });
