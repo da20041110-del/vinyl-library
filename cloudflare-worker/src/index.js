@@ -94,7 +94,20 @@ export default {
     if (request.method !== "GET") return jsonResponse({ error: "Method not allowed." }, 405, headers);
 
     let task;
-    if (url.pathname === "/api/track-search") {
+    if (url.pathname === "/api/suggest") {
+      const type = (url.searchParams.get("type") || "").trim();
+      const query = (url.searchParams.get("query") || "").trim();
+      if (!["artist", "recording"].includes(type)) return jsonResponse({ error: "候補の種類が正しくありません。" }, 400, headers);
+      if (query.length < 2) return jsonResponse({ suggestions: [] }, 200, headers);
+      if (query.length > 80) return jsonResponse({ error: "検索語は80文字以内にしてください。" }, 400, headers);
+      const phrase = escapeLucenePhrase(query);
+      task = {
+        path: type + "/",
+        suggestMode: type,
+        suggestQuery: query,
+        params: { query: type + ":" + phrase + "*", fmt: "json", limit: "8" },
+      };
+    } else if (url.pathname === "/api/track-search") {
       const query = (url.searchParams.get("query") || "").trim();
       const artist = (url.searchParams.get("artist") || "").trim();
       if (!query) return jsonResponse({ error: "曲名を入力してください。" }, 400, headers);
@@ -159,8 +172,10 @@ export class MusicBrainzQueue {
       && payload.titleParams && typeof payload.titleParams === "object";
     const isTrackTask = payload?.searchMode === "track-vinyl"
       && payload.recordingParams && typeof payload.recordingParams === "object";
+    const isSuggestTask = ["artist", "recording"].includes(payload?.suggestMode)
+      && payload.params && typeof payload.params === "object";
     const isLookupTask = payload?.params && typeof payload.params === "object";
-    if (!payload || typeof payload.path !== "string" || (!isSearchTask && !isTrackTask && !isLookupTask)) {
+    if (!payload || typeof payload.path !== "string" || (!isSearchTask && !isTrackTask && !isSuggestTask && !isLookupTask)) {
       return jsonResponse({ error: "Invalid request." }, 400);
     }
     if (!/^(artist\/|recording\/|recording\/[0-9a-f-]{36}$|release-group\/|release-group\/[0-9a-f-]{36}$|release\/[0-9a-f-]{36}$)/i.test(payload.path)) {
@@ -245,6 +260,21 @@ export class MusicBrainzQueue {
         searchType,
         matchedArtist,
       };
+    } else if (["artist", "recording"].includes(payload.suggestMode)) {
+      const response = await this.fetchMusicBrainz(resource, params);
+      if (response.error) return response.error;
+      const source = payload.suggestMode === "artist" ? response.data.artists : response.data.recordings;
+      const suggestions = [];
+      const seen = new Set();
+      for (const item of Array.isArray(source) ? source : []) {
+        const name = payload.suggestMode === "artist" ? (item.name || "") : (item.title || "");
+        const normalized = name.toLocaleLowerCase().trim();
+        if (!name || seen.has(normalized)) continue;
+        seen.add(normalized);
+        suggestions.push({ name, ...(payload.suggestMode === "recording" ? { artist: artistName(item) } : {}) });
+        if (suggestions.length >= 8) break;
+      }
+      result = { suggestions, count: Number(response.data.count || suggestions.length) };
     } else if (payload.searchMode === "track-vinyl" && resource === "recording/") {
       const recordingResponse = await this.fetchMusicBrainz("recording/", payload.recordingParams || {});
       if (recordingResponse.error) return recordingResponse.error;
