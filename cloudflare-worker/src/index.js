@@ -200,29 +200,44 @@ export class MusicBrainzQueue {
   }
 
   async fetchMusicBrainz(resource, params) {
-    const lastRequestAt = (await this.ctx.storage.get("lastRequestAt")) || 0;
-    const waitMs = Math.max(0, lastRequestAt + MIN_INTERVAL_MS - Date.now());
-    if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs));
-    await this.ctx.storage.put("lastRequestAt", Date.now());
-
     const apiUrl = new URL(resource, MUSICBRAINZ_BASE);
     apiUrl.search = new URLSearchParams(params).toString();
-    let response;
-    try {
-      response = await fetch(apiUrl, {
-        headers: { accept: "application/json", "user-agent": USER_AGENT },
-        signal: AbortSignal.timeout(20000),
-      });
-    } catch {
-      return { error: jsonResponse({ error: "MusicBrainzに接続できませんでした。時間をおいて再度お試しください。" }, 502) };
+
+    // MusicBrainz may temporarily return 503 even when requests are spaced
+    // at the documented minimum interval. Retry a small number of times with
+    // backoff, while still enforcing the shared global request throttle.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const lastRequestAt = (await this.ctx.storage.get("lastRequestAt")) || 0;
+      const waitMs = Math.max(0, lastRequestAt + MIN_INTERVAL_MS - Date.now());
+      if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs));
+      await this.ctx.storage.put("lastRequestAt", Date.now());
+
+      let response;
+      try {
+        response = await fetch(apiUrl, {
+          headers: { accept: "application/json", "user-agent": USER_AGENT },
+          signal: AbortSignal.timeout(20000),
+        });
+      } catch {
+        return { error: jsonResponse({ error: "MusicBrainzに接続できませんでした。時間をおいて再度お試しください。" }, 502) };
+      }
+
+      if (response.status === 503) {
+        if (attempt < 2) {
+          const retryDelay = 2000 * (attempt + 1);
+          await new Promise(resolve => setTimeout(resolve, retryDelay));
+          continue;
+        }
+        return { error: jsonResponse({ error: "MusicBrainzが混み合っています。少し待ってから再度お試しください。" }, 503) };
+      }
+      if (!response.ok) return { error: jsonResponse({ error: "MusicBrainzから正常な応答がありませんでした。", status: response.status }, 502) };
+      try {
+        return { data: await response.json() };
+      } catch {
+        return { error: jsonResponse({ error: "MusicBrainzの応答を読み取れませんでした。" }, 502) };
+      }
     }
-    if (response.status === 503) return { error: jsonResponse({ error: "MusicBrainzが混み合っています。少し待ってから再度お試しください。" }, 503) };
-    if (!response.ok) return { error: jsonResponse({ error: "MusicBrainzから正常な応答がありませんでした。", status: response.status }, 502) };
-    try {
-      return { data: await response.json() };
-    } catch {
-      return { error: jsonResponse({ error: "MusicBrainzの応答を読み取れませんでした。" }, 502) };
-    }
+    return { error: jsonResponse({ error: "MusicBrainzが混み合っています。少し待ってから再度お試しください。" }, 503) };
   }
 
   async requestMusicBrainz(payload) {
@@ -232,7 +247,7 @@ export class MusicBrainzQueue {
     const cacheIdentity = isArtistFirst
       ? `search:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}`
       : `${resource}?${params.toString()}`;
-    const cacheKey = `cache:v12:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
+    const cacheKey = `cache:v13:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
     const cached = await this.ctx.storage.get(cacheKey);
     if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS) {
       return jsonResponse({ ...cached.data, cached: true });
