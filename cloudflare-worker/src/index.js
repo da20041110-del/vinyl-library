@@ -232,7 +232,7 @@ export class MusicBrainzQueue {
     const cacheIdentity = isArtistFirst
       ? `search:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}`
       : `${resource}?${params.toString()}`;
-    const cacheKey = `cache:v11:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
+    const cacheKey = `cache:v12:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
     const cached = await this.ctx.storage.get(cacheKey);
     if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS) {
       return jsonResponse({ ...cached.data, cached: true });
@@ -335,7 +335,19 @@ export class MusicBrainzQueue {
           fmt: "json",
         });
         if (releaseResponse.error) {
-          releaseDiagnostics.push({ recordingId: recording.id, error: true });
+          let errorMessage = "Unknown MusicBrainz error";
+          try {
+            const errorBody = await releaseResponse.error.clone().json();
+            errorMessage = errorBody.error || errorBody.message || JSON.stringify(errorBody);
+          } catch {
+            try { errorMessage = (await releaseResponse.error.clone().text()).slice(0, 300); } catch {}
+          }
+          releaseDiagnostics.push({
+            recordingId: recording.id,
+            error: true,
+            errorStatus: releaseResponse.error.status,
+            errorMessage,
+          });
           continue;
         }
         const releases = Array.isArray(releaseResponse.data.releases) ? releaseResponse.data.releases : [];
