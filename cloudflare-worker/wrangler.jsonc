@@ -4,6 +4,6 @@
   "main": "src/index.js",
   "compatibility_date": "2026-12-04",
   "durable_objects": { "bindings": [{ "name": "MUSICBRAINZ_QUEUE", "class_name": "MusicBrainzQueue" }] },
-  "exports": { "MusicBrainzQueue": { "type": "durable-object", "storage": "sqlite" } },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MusicBrainzQueue"] }],
   "observability": { "enabled": false, "logs": { "enabled": false, "invocation_logs": false }, "traces": { "enabled": false } }
 }
