@@ -155,11 +155,11 @@ function renderTrackResults(items){
     meta.textContent=details.filter(Boolean).join(' · ')||'盤の詳細情報は未登録です';
     const track=document.createElement('p');
     track.className='mbmeta';
-    track.textContent='検索曲：'+(item.matchedTrack||'');
+    track.textContent='検索曲：'+(item.matchedTrack||'')+(item.matchedTrackArtist?' · '+item.matchedTrackArtist:'');
     const yt=document.createElement('a');
     yt.className='yt';
     yt.textContent='▶ YouTubeで試聴';
-    yt.href='https://www.youtube.com/results?search_query='+encodeURIComponent((item.artist||'')+' '+(item.matchedTrack||document.getElementById('trackQuery').value)+' official audio');
+    yt.href='https://www.youtube.com/results?search_query='+encodeURIComponent((item.matchedTrackArtist||item.artist||'')+' '+(item.matchedTrack||document.getElementById('trackQuery').value)+' official audio');
     yt.target='_blank';
     yt.rel='noopener';
     const detailButton=document.createElement('button');
