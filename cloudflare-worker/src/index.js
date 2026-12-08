@@ -140,7 +140,11 @@ export class MusicBrainzQueue {
     if (request.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
     let payload;
     try { payload = await request.json(); } catch { return jsonResponse({ error: "Invalid request." }, 400); }
-    if (!payload || typeof payload.path !== "string" || !payload.params || typeof payload.params !== "object") {
+    const isSearchTask = payload?.searchMode === "artist-first"
+      && payload.artistParams && typeof payload.artistParams === "object"
+      && payload.titleParams && typeof payload.titleParams === "object";
+    const isLookupTask = payload?.params && typeof payload.params === "object";
+    if (!payload || typeof payload.path !== "string" || (!isSearchTask && !isLookupTask)) {
       return jsonResponse({ error: "Invalid request." }, 400);
     }
     if (!/^(artist\/|release-group\/|release-group\/[0-9a-f-]{36}$|release\/[0-9a-f-]{36}$)/i.test(payload.path)) {
@@ -178,7 +182,7 @@ export class MusicBrainzQueue {
   }
 
   async requestMusicBrainz(payload) {
-    const resource = payload.path.replace(/^\\/+/, "");
+    const resource = payload.path.replace(/^\/+/, "");
     const isArtistFirst = payload.searchMode === "artist-first" && resource === "release-group/";
     const params = new URLSearchParams(payload.params || {});
     const cacheIdentity = isArtistFirst
