@@ -25,6 +25,7 @@ main{padding:17px 15px}.eyebrow{font-size:10px;letter-spacing:.18em;color:var(--
 </section>
 <section class="page" id="searchPage">
 <p class="eyebrow">DISCOVER MUSIC</p><h1>曲を探す</h1>
+<div class="panel"><h3 style="color:var(--gold);margin-top:0">♫ 曲名からレコードを探す</h3><p class="muted">曲名を入力すると、その曲を収録しているレコード盤を検索します。アルバム・シングルの両方が対象です。</p><label class="muted" for="trackQuery">曲名</label><input class="field" id="trackQuery" placeholder="例：Creep" maxlength="120"><label class="muted" for="trackArtist">アーティスト（任意）</label><input class="field" id="trackArtist" placeholder="例：Radiohead" maxlength="120"><button class="primary" id="trackSearch">レコードを検索</button><p class="muted" id="trackSearchStatus" aria-live="polite"></p><div id="trackResults"></div></div>
 <div class="panel"><h3 style="color:var(--gold);margin-top:0">レコード作品を検索</h3><p class="muted">作品名やアーティスト名からMusicBrainzの作品情報を検索できます。</p><label class="muted" for="albumQuery">作品名・アーティスト名</label><input class="field" id="albumQuery" placeholder="例：Diamond Life Sade" maxlength="120"><button class="primary" id="albumSearch">作品を検索</button><p class="muted" id="albumSearchStatus" aria-live="polite"></p><div id="albumResults"></div></div>
 <div class="panel"><h3 style="color:var(--gold);margin-top:0">♫ 今流れている曲を認識</h3><p class="muted">iPhoneのShazam（ミュージック認識）で曲名を判定し、その結果をここに登録する流れを準備中です。</p><button class="primary" id="shazamHelp">iPhoneでShazamを使う方法</button><p class="note">このPWAからiPhone標準の音楽認識を直接起動できるかは制約があるため、まずは標準機能との連携を検証します。</p></div>
 <div class="panel"><h3 style="color:var(--gold);margin-top:0">曲名が分かっている場合</h3><label class="muted" for="songTitle">曲名</label><input class="field" id="songTitle" placeholder="例：Smooth Operator"><label class="muted" for="songArtist">アーティスト</label><input class="field" id="songArtist" placeholder="例：Sade"><button class="primary" id="addSong">お気に入り曲に追加</button></div>
@@ -130,6 +131,59 @@ function renderAlbumResults(items){
     el.append(card);
   });
 }
+function renderTrackResults(items){
+  const el=document.getElementById('trackResults');
+  el.innerHTML='';
+  if(!Array.isArray(items)||!items.length){
+    el.innerHTML='<p class="mbempty">MusicBrainzでレコード盤の登録を確認できませんでした。曲名やアーティスト名を変えて再検索してください。</p>';
+    return;
+  }
+  items.forEach(item=>{
+    const card=document.createElement('div');
+    card.className='mbresult';
+    const title=document.createElement('strong');
+    title.className='mbtitle';
+    title.textContent=item.title||'タイトル不明';
+    const meta=document.createElement('p');
+    meta.className='mbmeta';
+    const details=[item.artist,item.date,item.country,(item.formats||[]).join(' / '),...(item.labels||[]).map(x=>[x.label,x.catalogNumber].filter(Boolean).join(' · '))];
+    meta.textContent=details.filter(Boolean).join(' · ')||'盤の詳細情報は未登録です';
+    const track=document.createElement('p');
+    track.className='mbmeta';
+    track.textContent='検索曲：'+(item.matchedTrack||'');
+    const yt=document.createElement('a');
+    yt.className='yt';
+    yt.textContent='▶ YouTubeで試聴';
+    yt.href='https://www.youtube.com/results?search_query='+encodeURIComponent((item.artist||'')+' '+(item.matchedTrack||document.getElementById('trackQuery').value)+' official audio');
+    yt.target='_blank';
+    yt.rel='noopener';
+    card.append(title,meta,track,yt);
+    el.append(card);
+  });
+}
+async function searchTracks(){
+  const query=document.getElementById('trackQuery').value.trim();
+  const artist=document.getElementById('trackArtist').value.trim();
+  const status=document.getElementById('trackSearchStatus');
+  const button=document.getElementById('trackSearch');
+  if(!query){status.textContent='曲名を入力してください。';return}
+  button.disabled=true;
+  status.textContent='曲名とレコード盤の情報を照合しています。初回は少し時間がかかる場合があります…';
+  document.getElementById('trackResults').innerHTML='';
+  try{
+    const params=new URLSearchParams({query});
+    if(artist)params.set('artist',artist);
+    const response=await fetch(MUSICBRAINZ_API+'/api/track-search?'+params.toString(),{
+      method:'GET',headers:{'Accept':'application/json'},cache:'no-store',signal:AbortSignal.timeout(60000)
+    });
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error||'検索に失敗しました。');
+    renderTrackResults(result.results||[]);
+    status.textContent=(result.resultCount||0)+'件のレコード盤が見つかりました。'+(result.cached?'（保存済みの検索結果）':'')+' MusicBrainzの登録情報をもとにした結果です。';
+  }catch(error){
+    status.textContent='検索できませんでした。通信状況を確認して、少し時間をおいて再度お試しください。';
+  }finally{button.disabled=false}
+}
 async function searchAlbums(){const query=document.getElementById('albumQuery').value.trim();const status=document.getElementById('albumSearchStatus');const button=document.getElementById('albumSearch');if(!query){status.textContent='作品名かアーティスト名を入力してください。';return}button.disabled=true;status.textContent='MusicBrainzで検索しています…';document.getElementById('albumResults').innerHTML='';try{const url=MUSICBRAINZ_API+'/api/search?query='+encodeURIComponent(query);const response=await fetch(url,{method:'GET',headers:{'Accept':'application/json'},cache:'no-store',signal:AbortSignal.timeout(20000)});const data=await response.json();if(!response.ok)throw new Error(data.error||'検索に失敗しました。');renderAlbumResults(Array.isArray(data.results)?data.results:[]);status.textContent=(data.count||0)+'件の候補があります。'+(data.cached?'（保存済みの検索結果）':'')}catch(error){status.textContent='検索できませんでした。Workerの公開準備中か、通信が一時的に不安定な可能性があります。時間をおいて再度お試しください。'}finally{button.disabled=false}}
 function renderTracks(){const list=document.getElementById('tracks');list.innerHTML='';songs.forEach((s,i)=>{const wanted=has(data.wanted,s,'Sade');const row=document.createElement('div');row.className='track';row.innerHTML='<span class="num">'+(i+1)+'.</span><span class="trackname"></span><span class="tracktools"><button class="want '+(wanted?'on':'')+'">'+(wanted?'♥ 欲しい':'＋ 欲しい')+'</button><a class="yt" target="_blank" rel="noopener">▶ YouTube</a></span>';row.querySelector('.trackname').textContent=s;row.querySelector('.yt').href='https://www.youtube.com/results?search_query='+encodeURIComponent('Sade '+s+' official audio');row.querySelector('.want').onclick=()=>{if(wanted)data.wanted=data.wanted.filter(x=>key(x.title,x.artist)!==key(s,'Sade'));else{if(!has(data.favorites,s,'Sade'))data.favorites.push({title:s,artist:'Sade'});data.wanted.push({title:s,artist:'Sade'})}save();render()};list.append(row)});}
 function renderList(el,items,mode){el.innerHTML='';if(!items.length){el.innerHTML='<p class="muted">まだ登録されていません。</p>';return}items.forEach(item=>{const row=document.createElement('div');row.className='rowitem';const info=document.createElement('div');info.innerHTML='<strong></strong><div class="muted"></div>';info.querySelector('strong').textContent=item.title;info.querySelector('.muted').textContent=item.artist;const actions=document.createElement('div');if(mode!=='album'){const yt=document.createElement('a');yt.className='smallbtn';yt.textContent='YouTube';yt.href='https://www.youtube.com/results?search_query='+encodeURIComponent(item.artist+' '+item.title+' official audio');yt.target='_blank';yt.rel='noopener';actions.append(yt);const want=document.createElement('button');want.className='smallbtn';want.textContent=has(data.wanted,item.title,item.artist)?'欲しい解除':'欲しい';want.onclick=()=>{if(has(data.wanted,item.title,item.artist))data.wanted=data.wanted.filter(x=>key(x.title,x.artist)!==key(item.title,item.artist));else data.wanted.push({...item});save();render()};actions.append(want);if(mode==='favorite'){const remove=document.createElement('button');remove.className='smallbtn';remove.textContent='お気に入り解除';remove.onclick=()=>{data.favorites=data.favorites.filter(x=>key(x.title,x.artist)!==key(item.title,item.artist));data.wanted=data.wanted.filter(x=>key(x.title,x.artist)!==key(item.title,item.artist));save();render()};actions.append(remove)}}row.append(info,actions);el.append(row)})}
@@ -137,6 +191,7 @@ function render(){renderTracks();renderList(document.getElementById('wantedList'
 function page(id){document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===id));document.querySelectorAll('.bottom button').forEach(b=>b.classList.toggle('sel',b.dataset.page===id));window.scrollTo({top:0,behavior:'smooth'})}
 document.querySelectorAll('.bottom button').forEach(b=>b.onclick=()=>page(b.dataset.page));
 document.getElementById('back').onclick=()=>page('homePage');document.getElementById('openScanner').onclick=()=>page('scannerPage');document.getElementById('favTop').onclick=()=>page('favoritesPage');
+document.getElementById('trackSearch').onclick=searchTracks;document.getElementById('trackQuery').addEventListener('keydown',e=>{if(e.key==='Enter')searchTracks()});document.getElementById('trackArtist').addEventListener('keydown',e=>{if(e.key==='Enter')searchTracks()});
 document.getElementById('albumSearch').onclick=searchAlbums;document.getElementById('albumQuery').addEventListener('keydown',e=>{if(e.key==='Enter')searchAlbums()});
 document.getElementById('addSong').onclick=()=>{const title=document.getElementById('songTitle').value.trim(),artist=document.getElementById('songArtist').value.trim();if(!title||!artist){alert('曲名とアーティスト名を入力してください。');return}if(!has(data.favorites,title,artist))data.favorites.push({title,artist});save();document.getElementById('songTitle').value='';document.getElementById('songArtist').value='';render();page('favoritesPage')};
 document.getElementById('shazamHelp').onclick=()=>alert('iPhoneのコントロールセンターに「ミュージック認識」を追加し、曲が流れているときにタップするとShazamで認識できます。認識結果を確認してから「曲を探す」で曲名とアーティストを登録してください。ショートカット連携は今後検証します。');
