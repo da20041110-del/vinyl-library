@@ -77,6 +77,19 @@ function rankReleaseGroups(items, query) {
   );
 }
 
+function recordingScore(item, query = "Creep", artist = "Radiohead") {
+  const title = String(item.title || "").toLocaleLowerCase().trim();
+  const artistText = artistName(item).toLocaleLowerCase().trim();
+  const targetTitle = String(query || "").toLocaleLowerCase().trim();
+  const targetArtist = String(artist || "").toLocaleLowerCase().trim();
+  let score = 0;
+  if (title === targetTitle) score += 1000;
+  else if (title.includes(targetTitle)) score += 500;
+  if (targetArtist && artistText === targetArtist) score += 500;
+  else if (targetArtist && artistText.includes(targetArtist)) score += 250;
+  return score;
+}
+
 function allowedLookup(path) {
   const match = path.match(/^\/(release-group|release)\/([0-9a-f-]{36})$/i);
   if (!match || !MBID_PATTERN.test(match[2])) return null;
@@ -298,6 +311,14 @@ export class MusicBrainzQueue {
           usedFormatFallback = true;
         }
       }
+      // Rank exact title/artist matches before browsing release groups.
+      // This list was previously referenced without being initialized, which
+      // caused every uncached track search to fail with a Worker exception.
+      const prioritizedRecordings = [...recordings].sort((a, b) =>
+        recordingScore(b, payload.searchQuery, payload.searchArtist) -
+        recordingScore(a, payload.searchQuery, payload.searchArtist)
+      );
+
       const vinylRecords = [];
       const seenReleases = new Set();
       const seenReleaseGroups = new Set();
