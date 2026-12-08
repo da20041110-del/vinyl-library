@@ -243,6 +243,7 @@ async function searchTracks(){
   status.textContent='曲名とレコード盤の情報を照合しています。初回は少し時間がかかる場合があります…';
   document.getElementById('trackResults').innerHTML='';
   document.getElementById('trackFavoriteAction').innerHTML='';
+  let searchSucceeded=false;
   try{
     const params=new URLSearchParams({query});
     if(artist)params.set('artist',artist);
@@ -251,13 +252,17 @@ async function searchTracks(){
     });
     const result=await response.json();
     if(!response.ok)throw new Error(result.error||'検索に失敗しました。');
+    searchSucceeded=true;
     renderTrackResults(result.results||[]);
     status.textContent=(result.resultCount||0)+'件のレコード盤が見つかりました。'+(result.truncated?' 一部の候補は次の段階で追加確認します。':'')+(result.cached?'（保存済みの検索結果）':'')+' MusicBrainzの登録情報をもとにした結果です。';
   }catch(error){
-    status.textContent='検索できませんでした。通信状況を確認して、少し時間をおいて再度お試しください。';
+    status.textContent=error.name==='TimeoutError'||error.name==='AbortError'
+      ?'検索がタイムアウトしました。MusicBrainzの応答に時間がかかっています。少し待って再度お試しください。'
+      :'検索できませんでした。通信状況または検索サーバーの状態を確認して、時間をおいて再度お試しください。';
   }finally{
     button.disabled=false;
-    renderTrackFavoriteAction(query,artist);
+    if(searchSucceeded)renderTrackFavoriteAction(query,artist);
+    else document.getElementById('trackFavoriteAction').innerHTML='';
   }
 }
 function attachSuggestions(inputId,type,listId){
