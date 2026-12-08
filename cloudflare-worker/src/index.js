@@ -498,7 +498,8 @@ export class MusicBrainzQueue {
         truncated: prioritizedRecordings.length > 30,
         resultCount: vinylRecords.length,
         results: vinylRecords,
-        usedFormatFallback,\n        usedArtistNameFallback,
+        usedFormatFallback,
+        usedArtistNameFallback,
         usedReleaseSearchFallback,
         candidatePreview: prioritizedRecordings.slice(0, 30).map(item => ({
           id: item.id || "",
