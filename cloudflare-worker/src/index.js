@@ -105,7 +105,16 @@ export default {
     const headers = corsHeaders(origin);
     if (origin && origin !== APP_ORIGIN) return jsonResponse({ error: "Origin not allowed." }, 403, headers);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
-    if (url.pathname === "/api/health" && request.method === "GET") return jsonResponse({ ok: true, service: "vinyl-library-api" }, 200, headers);
+    if (url.pathname === "/api/health" && request.method === "GET") return jsonResponse({ ok: true, service: "vinyl-library-api", discogsSecretOnWorker: Boolean(env.DISCOGS_TOKEN) }, 200, headers);
+    if (url.pathname === "/api/diagnostics" && request.method === "GET") {
+      const id = env.MUSICBRAINZ_QUEUE.idFromName("musicbrainz-global-queue");
+      const stub = env.MUSICBRAINZ_QUEUE.get(id);
+      const response = await stub.fetch("https://queue.internal/diagnostics", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      const body = await response.text();
+      let queue = {};
+      try { queue = JSON.parse(body); } catch {}
+      return jsonResponse({ workerSecretConfigured: Boolean(env.DISCOGS_TOKEN), queueSecretConfigured: Boolean(queue.discogsSecretConfigured), queueDiagnostics: queue }, 200, headers);
+    }
     if (request.method !== "GET") return jsonResponse({ error: "Method not allowed." }, 405, headers);
 
     let task;
@@ -179,6 +188,9 @@ export class MusicBrainzQueue {
   }
 
   async fetch(request) {
+    if (request.method === "POST" && new URL(request.url).pathname === "/diagnostics") {
+      return jsonResponse({ discogsSecretConfigured: Boolean(this.env.DISCOGS_TOKEN), service: "musicbrainz-queue" });
+    }
     if (request.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
     let payload;
     try { payload = await request.json(); } catch { return jsonResponse({ error: "Invalid request." }, 400); }
