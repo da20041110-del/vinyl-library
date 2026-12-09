@@ -263,7 +263,7 @@ export class MusicBrainzQueue {
     if (search.error) return { status: "unavailable", statusCode: search.status, results: [] };
     const candidates = Array.isArray(search.data.results) ? search.data.results : [];
     const results = [];
-    const normalizedTarget = String(title).toLocaleLowerCase().normalize("NFKD").replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+    const normalizedTarget = String(title).toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     const seen = new Set();
     for (const candidate of candidates.slice(0, 12)) {
       const id = Number(candidate.id);
@@ -294,7 +294,7 @@ export class MusicBrainzQueue {
       : `${resource}?${params.toString()}`;
     const cacheKey = `cache:v18:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
     const cached = await this.ctx.storage.get(cacheKey);
-    if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS) {
+    if (cached && Date.now() - cached.savedAt < (cached.ttlMs || CACHE_TTL_MS)) {
       return jsonResponse({ ...cached.data, cached: true });
     }
 
@@ -576,7 +576,7 @@ export class MusicBrainzQueue {
       }
     }
 
-    await this.ctx.storage.put(cacheKey, { savedAt: Date.now(), data: result });
+    await this.ctx.storage.put(cacheKey, { savedAt: Date.now(), ttlMs: payload.searchMode === "track-vinyl" && result.secondarySourceStatus && result.secondarySourceStatus !== "not_needed" ? 30 * 60 * 1000 : CACHE_TTL_MS, data: result });
     await this.pruneCache();
     return jsonResponse({ ...result, cached: false });
   }
