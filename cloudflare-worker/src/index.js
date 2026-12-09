@@ -4,6 +4,8 @@ const USER_AGENT = "VINYL-LIBRARY/0.1.0 (https://github.com/da20041110-del/vinyl
 const MIN_INTERVAL_MS = 1100;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 200;
+const DISCOGS_BASE = "https://api.discogs.com/";
+const DISCOGS_USER_AGENT = "VINYL-LIBRARY/0.2.0 +https://github.com/da20041110-del/vinyl-library";
 const MBID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function jsonResponse(data, status = 200, extraHeaders = {}) {
@@ -240,6 +242,49 @@ export class MusicBrainzQueue {
     return { error: jsonResponse({ error: "MusicBrainzが混み合っています。少し待ってから再度お試しください。" }, 503) };
   }
 
+  async fetchDiscogs(path, params = {}) {
+    if (!this.env.DISCOGS_TOKEN) return { notConfigured: true };
+    const apiUrl = new URL(path, DISCOGS_BASE);
+    apiUrl.search = new URLSearchParams(params).toString();
+    try {
+      const response = await fetch(apiUrl, {
+        headers: { accept: "application/json", "user-agent": DISCOGS_USER_AGENT, authorization: `Discogs token=${this.env.DISCOGS_TOKEN}` },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) return { error: true, status: response.status };
+      return { data: await response.json() };
+    } catch { return { error: true, status: 0 }; }
+  }
+
+  async searchDiscogsVinyl(title, artist) {
+    if (!this.env.DISCOGS_TOKEN) return { status: "not_configured", results: [] };
+    const search = await this.fetchDiscogs("database/search", { type: "release", artist, track: title, format: "Vinyl", per_page: "30", page: "1" });
+    if (search.notConfigured) return { status: "not_configured", results: [] };
+    if (search.error) return { status: "unavailable", statusCode: search.status, results: [] };
+    const candidates = Array.isArray(search.data.results) ? search.data.results : [];
+    const results = [];
+    const normalizedTarget = String(title).toLocaleLowerCase().normalize("NFKD").replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+    const seen = new Set();
+    for (const candidate of candidates.slice(0, 12)) {
+      const id = Number(candidate.id);
+      if (!Number.isInteger(id) || seen.has(id)) continue;
+      seen.add(id);
+      const detail = await this.fetchDiscogs(`releases/${id}`);
+      if (detail.error || !detail.data) continue;
+      const release = detail.data;
+      const formats = Array.isArray(release.formats) ? release.formats : [];
+      if (!formats.some(format => /vinyl/i.test(String(format.name || "")))) continue;
+      const matchingTrack = (release.tracklist || []).find(track => {
+        const trackTitle = String(track.title || "").toLocaleLowerCase().normalize("NFKD").replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+        return trackTitle && normalizedTarget && (trackTitle === normalizedTarget || trackTitle.includes(normalizedTarget) || normalizedTarget.includes(trackTitle));
+      });
+      if (!matchingTrack) continue;
+      const releaseArtists = (release.artists || []).map(item => item.name || "").filter(Boolean);
+      const releaseFormats = formats.flatMap(format => [format.name || "", ...(Array.isArray(format.descriptions) ? format.descriptions : [])]).filter(Boolean);
+      results.push({ id: `discogs-${id}`, title: release.title || candidate.title || "", artist: releaseArtists.join(", ") || "", date: String(release.year || candidate.year || ""), country: release.country || candidate.country || "", barcode: (release.identifiers || []).find(item => /barcode/i.test(item.type || ""))?.value || "", status: "", labels: (release.labels || []).map(item => ({ label: item.name || "", catalogNumber: item.catno || "" })), formats: [...new Set(releaseFormats)], releaseGroup: { id: release.master_id ? String(release.master_id) : "", title: "", primaryType: "" }, matchedTrack: matchingTrack.title || title, matchedTrackArtist: releaseArtists.join(", "), recordingId: "", source: "Discogs", sourceUrl: release.uri || `https://www.discogs.com/release/${id}` });
+    }
+    return { status: "ok", results };
+  }
   async requestMusicBrainz(payload) {
     const resource = payload.path.replace(/^\/+/, "");
     const isArtistFirst = payload.searchMode === "artist-first" && resource === "release-group/";
@@ -247,7 +292,7 @@ export class MusicBrainzQueue {
     const cacheIdentity = isArtistFirst
       ? `search:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}`
       : `${resource}?${params.toString()}`;
-    const cacheKey = `cache:v17:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
+    const cacheKey = `cache:v18:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
     const cached = await this.ctx.storage.get(cacheKey);
     if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS) {
       return jsonResponse({ ...cached.data, cached: true });
@@ -491,6 +536,11 @@ export class MusicBrainzQueue {
         }
       }
 
+      let secondarySource = { status: "not_needed", results: [] };
+      if (vinylRecords.length === 0 && title && artist) {
+        secondarySource = await this.searchDiscogsVinyl(title, artist);
+        if (secondarySource.results.length) vinylRecords.push(...secondarySource.results);
+      }
       result = {
         count: Number(recordingResponse.data.count || recordings.length),
         recordingCount: recordings.length,
@@ -498,6 +548,9 @@ export class MusicBrainzQueue {
         truncated: prioritizedRecordings.length > 30,
         resultCount: vinylRecords.length,
         results: vinylRecords,
+        primaryResultCount: vinylRecords.filter(item => item.source !== "Discogs").length,
+        secondaryResultCount: vinylRecords.filter(item => item.source === "Discogs").length,
+        secondarySourceStatus: secondarySource.status,
         usedFormatFallback,
         usedArtistNameFallback,
         usedReleaseSearchFallback,
@@ -511,7 +564,7 @@ export class MusicBrainzQueue {
         searchType: "track-vinyl",
         query: payload.searchQuery || "",
         artist: payload.searchArtist || "",
-        note: "MusicBrainzに登録されたレコード盤の情報です。未登録の盤は表示されない場合があります。",
+        note: "MusicBrainzを優先し、見つからない場合はDiscogsも確認します。",
       };
     } else {
       const response = await this.fetchMusicBrainz(resource, params);
