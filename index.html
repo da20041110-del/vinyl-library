@@ -151,7 +151,7 @@ function renderTrackResults(items){
   const el=document.getElementById('trackResults');
   el.innerHTML='';
   if(!Array.isArray(items)||!items.length){
-    el.innerHTML='<p class="mbempty">両方のデータベースでレコード盤の登録を確認できませんでした。曲名やアーティスト名を変えて再検索してください。</p>';
+    el.innerHTML='<p class="mbempty">該当するレコード盤を確認できませんでした。曲名やアーティスト名を変えて再検索してください。</p>';
     return;
   }
   items.forEach(item=>{
