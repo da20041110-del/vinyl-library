@@ -117,6 +117,17 @@ function renderAlbumResults(items){
     const title=document.createElement('strong');
     title.className='mbtitle';
     title.textContent=item.title||'タイトル不明';
+    if(item.source==='Discogs'){
+      const sourceLink=document.createElement('a');
+      sourceLink.className='mbmeta';
+      sourceLink.href=item.sourceUrl||'https://www.discogs.com/';
+      sourceLink.target='_blank';
+      sourceLink.rel='noopener';
+      sourceLink.textContent='Data provided by Discogs · Discogsで盤情報を見る';
+      card.append(title,sourceLink);
+    }else{
+      card.append(title);
+    }
     const meta=document.createElement('p');
     meta.className='mbmeta';
     const details=[artist,item['first-release-date'],item['primary-type']];
@@ -140,7 +151,7 @@ function renderTrackResults(items){
   const el=document.getElementById('trackResults');
   el.innerHTML='';
   if(!Array.isArray(items)||!items.length){
-    el.innerHTML='<p class="mbempty">MusicBrainzでレコード盤の登録を確認できませんでした。曲名やアーティスト名を変えて再検索してください。</p>';
+    el.innerHTML='<p class="mbempty">両方のデータベースでレコード盤の登録を確認できませんでした。曲名やアーティスト名を変えて再検索してください。</p>';
     return;
   }
   items.forEach(item=>{
@@ -169,7 +180,8 @@ function renderTrackResults(items){
     const trackList=document.createElement('div');
     trackList.className='release-tracks';
     detailButton.onclick=()=>loadReleaseTracks(item.id, item.artist||'', trackList, detailButton);
-    card.append(title,meta,track,yt,detailButton,trackList);
+    if(item.source==='Discogs') card.append(meta,track,yt);
+    else card.append(meta,track,yt,detailButton,trackList);
     el.append(card);
   });
 }
@@ -254,7 +266,7 @@ async function searchTracks(){
     if(!response.ok)throw new Error(result.error||'検索に失敗しました。');
     searchSucceeded=true;
     renderTrackResults(result.results||[]);
-    status.textContent=(result.resultCount||0)+'件のレコード盤が見つかりました。'+(result.truncated?' 一部の候補は次の段階で追加確認します。':'')+(result.cached?'（保存済みの検索結果）':'')+' MusicBrainzの登録情報をもとにした結果です。';
+    status.textContent=(result.resultCount||0)+'件のレコード盤が見つかりました。（MusicBrainz '+(result.primaryResultCount||0)+'件 / Discogs '+(result.secondaryResultCount||0)+'件）'+(result.truncated?' 一部の候補は次の段階で追加確認します。':'')+(result.cached?'（保存済みの検索結果）':'')+(result.secondarySourceStatus==='not_configured'?' Discogs連携の設定がまだ必要です。':'');
   }catch(error){
     status.textContent=error.name==='TimeoutError'||error.name==='AbortError'
       ?'検索がタイムアウトしました。MusicBrainzの応答に時間がかかっています。少し待って再度お試しください。'
