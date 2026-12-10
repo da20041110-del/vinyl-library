@@ -4,7 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "deploy": "wrangler deploy"
+    "deploy": "npm test && wrangler deploy",
+    "test": "node --test test/search.test.js"
   },
   "devDependencies": {
     "wrangler": "^4.171.0"

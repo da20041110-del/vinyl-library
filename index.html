@@ -266,7 +266,11 @@ async function searchTracks(){
     if(!response.ok)throw new Error(result.error||'検索に失敗しました。');
     searchSucceeded=true;
     renderTrackResults(result.results||[]);
-    status.textContent=(result.resultCount||0)+'件のレコード盤が見つかりました。（MusicBrainz '+(result.primaryResultCount||0)+'件 / Discogs '+(result.secondaryResultCount||0)+'件）'+(result.truncated?' 一部の候補は次の段階で追加確認します。':'')+(result.cached?'（保存済みの検索結果）':'')+(result.secondarySourceStatus==='not_configured'?' Discogs連携の設定がまだ必要です。':'');
+    const messages={not_configured:'接続設定が未反映',auth_error:'認証エラー',rate_limited:'利用制限中',unavailable:'接続できません',partial:'一部のみ確認',ok:'確認済み'};
+    const mb=result.primarySourceStatus, dc=result.secondarySourceStatus;
+    const warnings=[mb&&mb!=='ok'?'MusicBrainz：'+(messages[mb]||mb):'',dc&&dc!=='ok'&&dc!=='not_needed'?'Discogs：'+(messages[dc]||dc):''].filter(Boolean);
+    status.textContent=(result.resultCount||0)+'件のレコード盤（MusicBrainz '+(result.primaryResultCount||0)+'件 / Discogs '+(result.secondaryResultCount||0)+'件）'+(result.truncated?' 検索範囲に上限があるため、ほかにも候補がある場合があります。':'')+(result.cached?'（保存済みの検索結果）':'')+(warnings.length?' '+warnings.join(' / '):'');
+    if(!result.resultCount&&warnings.length)document.getElementById('trackResults').textContent='すべての検索先を正常に確認できていません。レコード盤が存在しないとは限りません。';
   }catch(error){
     status.textContent=error.name==='TimeoutError'||error.name==='AbortError'
       ?'検索がタイムアウトしました。MusicBrainzの応答に時間がかかっています。少し待って再度お試しください。'

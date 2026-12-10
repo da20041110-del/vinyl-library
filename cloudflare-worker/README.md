@@ -17,7 +17,9 @@ This folder contains the API worker used by the VINYL LIBRARY PWA.
 - Track search first finds recordings associated with vinyl, then browses their physical release editions and keeps vinyl formats. Results may be incomplete when MusicBrainz has missing data or an unusually large number of matching recordings.
 - CORS is restricted to `https://da20041110-del.github.io`.
 - Application query values are not written to logs. Worker logs and traces are disabled in Wrangler configuration.
-- No API key or secret is required.
+- MusicBrainz requires no token. Discogs uses the runtime Secret `DISCOGS_TOKEN`; absence or authorization errors do not prevent MusicBrainz searches. Never put the token in GitHub or build logs.
+- Track searches run independently in two named queues, with bounded requests, source-specific status and caches. Failed or partial searches are not cached. Discogs cache TTL is 30 minutes.
+- `/api/diagnostics` reports presence of the runtime secret and the search revision without exposing its value. `npm run deploy` runs mock regression tests before deploying.
 
 ## Cloudflare Workers Builds
 
