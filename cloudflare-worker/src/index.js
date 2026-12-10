@@ -4,7 +4,7 @@ const USER_AGENT = "VINYL-LIBRARY/0.1.0 (https://github.com/da20041110-del/vinyl
 const MIN_INTERVAL_MS = 1100;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 200;
-const SEARCH_REVISION = "parallel-v21";
+const SEARCH_REVISION = "kana-v22";
 const TRACK_BUDGET_MS = 24000;
 const DISCOGS_CANDIDATES = 10;
 const MB_CANDIDATES = 12;
@@ -134,6 +134,74 @@ async function readSource(promise) {
   } catch { return { status: "unavailable", results: [] }; }
 }
 
+// Small search-hint dictionary for familiar transliterations. Results must
+// still be returned by MusicBrainz, rather than fabricated from these hints.
+const KANA_SEARCH_HINTS = {
+  artist: [
+    ["Soul For Real", "ソウルフォーリアル", "ソウルフォーリール"],
+    ["Radiohead", "レディオヘッド", "レディオヘッド"],
+    ["Sade", "シャーデー", "シャーデイ"],
+    ["The Beatles", "ビートルズ", "ザビートルズ"],
+    ["Michael Jackson", "マイケルジャクソン"],
+    ["Stevie Wonder", "スティーヴィーワンダー", "スティービーワンダー"],
+    ["Marvin Gaye", "マーヴィンゲイ", "マービンゲイ"],
+    ["Earth, Wind & Fire", "アースウィンドアンドファイアー", "アースウインドアンドファイアー"],
+    ["Boyz II Men", "ボーイズツーメン", "ボーイズトゥメン"],
+    ["Mary J. Blige", "メアリージェイブライジ"],
+    ["Aaliyah", "アリーヤ"], ["TLC", "ティーエルシー"],
+    ["Usher", "アッシャー"], ["Beyoncé", "ビヨンセ"], ["Prince", "プリンス"],
+    ["Whitney Houston", "ホイットニーヒューストン"],
+    ["Janet Jackson", "ジャネットジャクソン"]
+  ],
+  recording: [
+    ["Every Little Thing I Do", "エヴリリトルシングアイドゥ", "エブリリトルシングアイドゥ", "エヴリーリトルシングアイドゥ", "エブリーリトルシングアイドゥ"],
+    ["Creep", "クリープ"], ["Smooth Operator", "スムースオペレーター", "スムーズオペレーター"],
+    ["Billie Jean", "ビリージーン"], ["September", "セプテンバー"],
+    ["Let It Be", "レットイットビー"], ["No Scrubs", "ノースクラブス"]
+  ]
+};
+function toKatakana(value) {
+  return String(value || "").normalize("NFKC").replace(/[\u3041-\u3096]/g, c => String.fromCharCode(c.charCodeAt(0) + 0x60));
+}
+function kanaKey(value) {
+  return toKatakana(value).toLocaleLowerCase().replace(/[^\p{L}\p{N}ー]+/gu, "");
+}
+function hintMatches(type, query) {
+  const key = kanaKey(query);
+  if (key.length < 2 || !/[\u30a1-\u30fa]/.test(key)) return [];
+  return (KANA_SEARCH_HINTS[type] || []).filter(([, ...aliases]) => aliases.some(alias => kanaKey(alias).startsWith(key))).map(([name]) => name).slice(0,4);
+}
+export function buildSuggestionQuery(type, rawQuery, rawArtist = "") {
+  const query = String(rawQuery).normalize("NFKC").trim();
+  const kata = toKatakana(query);
+  const hira = kata.replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+  const variants = [...new Set([query,kata,hira,...hintMatches(type,query)])];
+  const terms = [];
+  for (const variant of variants) {
+    const phrase = escapeLucenePhrase(variant);
+    terms.push(type + ':"' + phrase + '"', 'alias:"' + phrase + '"');
+    // Escape punctuation before constructing a trailing wildcard search.
+    const prefix = variant.replace(/([+\-!(){}\[\]^"~*?:\\/&|])/g, "\\$1").trim().split(/\s+/).filter(Boolean);
+    if (prefix.length) {
+      const last = prefix.pop();
+      const expression = [...prefix, last + "*"].join(" AND ");
+      // Apply the field to all prefix tokens rather than the default index.
+      const clause = field => "(" + expression.split(" AND ").map(term=>field+":"+term).join(" AND ") + ")";
+      terms.push(clause(type), clause("alias"));
+    }
+  }
+  let result = "(" + [...new Set(terms)].join(" OR ") + ")";
+  if (type === "recording" && rawArtist.trim()) {
+    const selected = rawArtist.normalize("NFKC").trim();
+    const mapped = hintMatches("artist",selected);
+    const artistNames = [...new Set([selected,...mapped])];
+    if (!/[\u3040-\u30ff]/.test(selected) || mapped.length) {
+      result += " AND (" + artistNames.map(a=>'artistname:"'+escapeLucenePhrase(a)+'"').join(" OR ") + ")";
+    }
+  }
+  return result;
+}
+
 function allowedLookup(path) {
   const match = path.match(/^\/(release-group|release)\/([0-9a-f-]{36})$/i);
   if (!match || !MBID_PATTERN.test(match[2])) return null;
@@ -166,12 +234,12 @@ export default {
       if (!["artist", "recording"].includes(type)) return jsonResponse({ error: "候補の種類が正しくありません。" }, 400, headers);
       if (query.length < 2) return jsonResponse({ suggestions: [] }, 200, headers);
       if (query.length > 80) return jsonResponse({ error: "検索語は80文字以内にしてください。" }, 400, headers);
-      const phrase = escapeLucenePhrase(query);
+      const artist = (url.searchParams.get("artist") || "").trim().slice(0,120);
       task = {
         path: type + "/",
         suggestMode: type,
         suggestQuery: query,
-        params: { query: type + ":" + phrase + "*", fmt: "json", limit: "8" },
+        params: { query: buildSuggestionQuery(type, query, artist), fmt: "json", limit: "25" },
       };
     } else if (url.pathname === "/api/track-search") {
       const query = (url.searchParams.get("query") || "").trim();
@@ -411,7 +479,7 @@ export class MusicBrainzQueue {
     const cacheIdentity = isArtistFirst
       ? `search:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}`
       : `${resource}?${params.toString()}`;
-    const cacheKey = `cache:v21:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
+    const cacheKey = `cache:v22:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
     const cached = await this.ctx.storage.get(cacheKey);
     if (cached && Date.now() - cached.savedAt < (cached.ttlMs || CACHE_TTL_MS)) {
       return jsonResponse({ ...cached.data, cached: true });
@@ -460,10 +528,11 @@ export class MusicBrainzQueue {
       const seen = new Set();
       for (const item of Array.isArray(source) ? source : []) {
         const name = payload.suggestMode === "artist" ? (item.name || "") : (item.title || "");
-        const normalized = name.toLocaleLowerCase().trim();
+        const creditedArtist = payload.suggestMode === "recording" ? artistName(item) : "";
+        const normalized = JSON.stringify([normalizeMatch(name), normalizeMatch(creditedArtist)]);
         if (!name || seen.has(normalized)) continue;
         seen.add(normalized);
-        suggestions.push({ name, ...(payload.suggestMode === "recording" ? { artist: artistName(item) } : {}) });
+        suggestions.push({ name, ...(creditedArtist ? { artist: creditedArtist } : {}) });
         if (suggestions.length >= 8) break;
       }
       result = { suggestions, count: Number(response.data.count || suggestions.length) };
