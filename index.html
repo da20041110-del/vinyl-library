@@ -293,16 +293,16 @@ async function searchTracks(){
     else document.getElementById('trackFavoriteAction').innerHTML='';
   }
 }
+const localKanaHints={"artist":[["Soul For Real","ソウルフォーリアル","ソウルフォーリール"],["Radiohead","レディオヘッド","レディオヘッド"],["Sade","シャーデー","シャーデイ"],["The Beatles","ビートルズ","ザビートルズ"],["Michael Jackson","マイケルジャクソン"],["Stevie Wonder","スティーヴィーワンダー","スティービーワンダー"],["Marvin Gaye","マーヴィンゲイ","マービンゲイ"],["Earth, Wind & Fire","アースウィンドアンドファイアー","アースウインドアンドファイアー"],["Boyz II Men","ボーイズツーメン","ボーイズトゥメン"],["Mary J. Blige","メアリージェイブライジ"],["Aaliyah","アリーヤ"],["TLC","ティーエルシー"],["Usher","アッシャー"],["Beyoncé","ビヨンセ"],["Prince","プリンス"],["Whitney Houston","ホイットニーヒューストン"],["Janet Jackson","ジャネットジャクソン"]],"recording":[["Every Little Thing I Do","エヴリリトルシングアイドゥ","エブリリトルシングアイドゥ","エヴリーリトルシングアイドゥ","エブリーリトルシングアイドゥ"],["Creep","クリープ"],["Smooth Operator","スムースオペレーター","スムーズオペレーター"],["Billie Jean","ビリージーン"],["September","セプテンバー"],["Let It Be","レットイットビー"],["No Scrubs","ノースクラブス"]]};
+function suggestionKey(value){
+  return String(value||'').normalize('NFKC').replace(/[\u3041-\u3096]/g,c=>String.fromCharCode(c.charCodeAt(0)+96)).toLocaleLowerCase().replace(/[^\p{L}\p{N}ー]+/gu,'');
+}
 function attachSuggestions(inputId,type,listId){
   const input=document.getElementById(inputId);
   const list=document.getElementById(listId);
-  let timer=null, controller=null, selectedValue='', composing=false, sequence=0;
+  let timer=null,controller=null,selectedValue='',composing=false,sequence=0;
   const stopSuggestions=()=>{
-    sequence++;
-    clearTimeout(timer);
-    if(controller)controller.abort();
-    controller=null;
-    list.innerHTML='';
+    sequence++;clearTimeout(timer);if(controller)controller.abort();controller=null;list.innerHTML='';
   };
   function schedule(){
     const query=input.value.trim();
@@ -311,59 +311,65 @@ function attachSuggestions(inputId,type,listId){
     selectedValue='';
     if(query.normalize('NFKC').length<2)return;
     const seq=sequence;
+    const key=suggestionKey(query);
+    const matches=(localKanaHints[type]||[]).filter(([name,...aliases])=>[name,...aliases].some(a=>suggestionKey(a).startsWith(key))).map(([name])=>({name,local:true}));
+    const shown=new Set();
+    function renderItem(item){
+      if(!item.name)return;
+      const id=suggestionKey(item.name);
+      if(!id||shown.has(id)||shown.size>=8)return;
+      shown.add(id);
+      const option=document.createElement('button');
+      option.type='button';option.textContent=item.name;
+      if(item.artist||item.local){
+        const sub=document.createElement('small');
+        sub.textContent=item.artist||'読み方辞書の候補';
+        option.append(sub);
+      }
+      option.addEventListener('pointerdown',e=>e.preventDefault());
+      option.addEventListener('click',()=>{
+        input.value=item.name;selectedValue=item.name;stopSuggestions();
+        if(type==='artist'){
+          const track=document.getElementById('trackQuery');
+          if(track.value.trim())track.dispatchEvent(new Event('input',{bubbles:true}));
+          track.focus();
+        }else{
+          const artist=document.getElementById('trackArtist');
+          if(!artist.value.trim()&&item.artist)artist.value=item.artist;
+          input.blur();
+        }
+      });
+      list.append(option);
+    }
+    matches.forEach(renderItem);
+    const feedback=document.createElement('p');
+    feedback.className='muted';feedback.textContent='オンライン候補を検索中…';list.append(feedback);
     timer=setTimeout(async()=>{
-      const localController=new AbortController();
-      controller=localController;
+      const localController=new AbortController();controller=localController;
+      const timeout=setTimeout(()=>localController.abort(),12000);
       try{
         const params=new URLSearchParams({type,query});
         if(type==='recording'){
           const artist=document.getElementById('trackArtist').value.trim();
           if(artist)params.set('artist',artist);
         }
-        const response=await fetch(MUSICBRAINZ_API+'/api/suggest?'+params.toString(),{
-          headers:{'Accept':'application/json'},cache:'no-store',signal:localController.signal
-        });
-        if(!response.ok)return;
+        const response=await fetch(MUSICBRAINZ_API+'/api/suggest?'+params.toString(),{headers:{'Accept':'application/json'},cache:'no-store',signal:localController.signal});
+        if(!response.ok)throw Error('HTTP '+response.status);
         const result=await response.json();
         if(seq!==sequence||input.value.trim()!==query||composing)return;
-        (result.suggestions||[]).forEach(item=>{
-          if(!item.name)return;
-          const option=document.createElement('button');
-          option.type='button';
-          option.textContent=item.name;
-          if(item.artist){
-            const sub=document.createElement('small');
-            sub.textContent=item.artist;
-            option.append(sub);
-          }
-          option.addEventListener('click',()=>{
-            input.value=item.name;
-            selectedValue=item.name;
-            stopSuggestions();
-            if(type==='artist'){
-              const track=document.getElementById('trackQuery');
-              if(track.value.trim())track.dispatchEvent(new Event('input',{bubbles:true}));
-              track.focus();
-            }else{
-              const artist=document.getElementById('trackArtist');
-              if(!artist.value.trim()&&item.artist){
-                artist.value=item.artist;
-              }
-              input.blur();
-            }
-          });
-          list.append(option);
-        });
-      }catch(error){if(error.name!=='AbortError')console.warn('候補検索に失敗しました',error)}
-      finally{if(controller===localController)controller=null}
+        feedback.remove();
+        (result.suggestions||[]).forEach(renderItem);
+        if(!shown.size){feedback.textContent='候補が見つかりませんでした。別の読み方や英語でも試せます。';list.append(feedback);}
+      }catch(error){
+        if(seq!==sequence)return;
+        feedback.textContent=shown.size?'オンライン候補の取得に失敗しました。辞書の候補は選べます。':'オンライン候補を取得できませんでした。入力した名称で検索することもできます。';
+      }finally{clearTimeout(timeout);if(controller===localController)controller=null}
     },450);
   }
   input.addEventListener('compositionstart',()=>{composing=true;stopSuggestions()});
   input.addEventListener('compositionend',()=>{composing=false;schedule()});
   input.addEventListener('input',e=>{if(!e.isComposing)schedule()});
-  input.addEventListener('blur',()=>setTimeout(()=>{
-    if(!list.contains(document.activeElement))stopSuggestions();
-  },180));
+  input.addEventListener('blur',()=>setTimeout(()=>{if(!list.contains(document.activeElement))stopSuggestions()},180));
 }
 async function searchAlbums(){const query=document.getElementById('albumQuery').value.trim();const status=document.getElementById('albumSearchStatus');const button=document.getElementById('albumSearch');if(!query){status.textContent='作品名かアーティスト名を入力してください。';return}button.disabled=true;status.textContent='MusicBrainzで検索しています…';document.getElementById('albumResults').innerHTML='';try{const url=MUSICBRAINZ_API+'/api/search?query='+encodeURIComponent(query);const response=await fetch(url,{method:'GET',headers:{'Accept':'application/json'},cache:'no-store',signal:AbortSignal.timeout(20000)});const data=await response.json();if(!response.ok)throw new Error(data.error||'検索に失敗しました。');renderAlbumResults(Array.isArray(data.results)?data.results:[]);status.textContent=(data.count||0)+'件の候補があります。'+(data.cached?'（保存済みの検索結果）':'')}catch(error){status.textContent='検索できませんでした。Workerの公開準備中か、通信が一時的に不安定な可能性があります。時間をおいて再度お試しください。'}finally{button.disabled=false}}
 function renderTracks(){const list=document.getElementById('tracks');list.innerHTML='';songs.forEach((s,i)=>{const wanted=has(data.wanted,s,'Sade');const row=document.createElement('div');row.className='track';row.innerHTML='<span class="num">'+(i+1)+'.</span><span class="trackname"></span><span class="tracktools"><button class="want '+(wanted?'on':'')+'">'+(wanted?'♥ 欲しい':'＋ 欲しい')+'</button><a class="yt" target="_blank" rel="noopener">▶ YouTube</a></span>';row.querySelector('.trackname').textContent=s;row.querySelector('.yt').href='https://www.youtube.com/results?search_query='+encodeURIComponent('Sade '+s+' official audio');row.querySelector('.want').onclick=()=>{if(wanted)data.wanted=data.wanted.filter(x=>key(x.title,x.artist)!==key(s,'Sade'));else{if(!has(data.favorites,s,'Sade'))data.favorites.push({title:s,artist:'Sade'});data.wanted.push({title:s,artist:'Sade'})}save();render()};list.append(row)});}
