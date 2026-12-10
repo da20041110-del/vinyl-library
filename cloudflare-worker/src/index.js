@@ -4,7 +4,8 @@ const USER_AGENT = "VINYL-LIBRARY/0.1.0 (https://github.com/da20041110-del/vinyl
 const MIN_INTERVAL_MS = 1100;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 200;
-const SEARCH_REVISION = "track-recovery-v23";
+const SEARCH_REVISION = "vinyl-priority-v24";
+const VINYL_FORMAT_QUERY = '(format:vinyl OR format:"7 vinyl" OR format:"10 vinyl" OR format:"12 vinyl" OR format:"8 vinyl" OR format:"9 vinyl" OR format:"11 vinyl")';
 const TRACK_BUDGET_MS = 42000;
 const DISCOGS_CANDIDATES = 10;
 const MB_CANDIDATES = 12;
@@ -253,7 +254,7 @@ export default {
         searchMode: "track-vinyl",
         searchQuery: query,
         searchArtist: artist,
-        recordingParams: { query: `recording:"${phrase}"${artistPhrase} AND format:vinyl`, fmt: "json", limit: "100" },
+        recordingParams: { query: `recording:"${phrase}"${artistPhrase} AND ${VINYL_FORMAT_QUERY}`, fmt: "json", limit: "100" },
       };
     } else if (url.pathname === "/api/search") {
       const query = (url.searchParams.get("query") || "").trim();
@@ -479,7 +480,7 @@ export class MusicBrainzQueue {
     const cacheIdentity = isArtistFirst
       ? `search:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}`
       : `${resource}?${params.toString()}`;
-    const cacheKey = `cache:v23:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
+    const cacheKey = `cache:v24:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
     const cached = await this.ctx.storage.get(cacheKey);
     if (cached && Date.now() - cached.savedAt < (cached.ttlMs || CACHE_TTL_MS)) {
       return jsonResponse({ ...cached.data, cached: true });
@@ -569,7 +570,7 @@ export class MusicBrainzQueue {
       // returned release is still checked for a physical vinyl medium below.
       if (!recordings.length) {
         const fallbackQuery = String(payload.recordingParams?.query || "")
-          .replace(/\s+AND\s+format:vinyl\s*$/i, "");
+          .replace(" AND " + VINYL_FORMAT_QUERY, "").replace(/\s+AND\s+format:vinyl\s*$/i, "");
         if (fallbackQuery && fallbackQuery !== payload.recordingParams?.query) {
           recordingResponse = await this.fetchMusicBrainz("recording/", {
             ...payload.recordingParams,
@@ -583,15 +584,76 @@ export class MusicBrainzQueue {
       // Rank exact title/artist matches before browsing release groups.
       // This list was previously referenced without being initialized, which
       // caused every uncached track search to fail with a Worker exception.
+      const vinylEvidence = recording => (recording.releases || []).some(r => (r.media || []).some(m => /vinyl/i.test(String(m.format || ""))));
       const prioritizedRecordings = recordings.filter(r => trackMatches(r.title, title) && artistMatches(artistName(r), artist)).sort((a, b) =>
+        Number(vinylEvidence(b)) - Number(vinylEvidence(a)) ||
         recordingScore(b, payload.searchQuery, payload.searchArtist) -
-        recordingScore(a, payload.searchQuery, payload.searchArtist)
+        recordingScore(a, payload.searchQuery, payload.searchArtist) ||
+        Number(b.score || 0) - Number(a.score || 0) ||
+        String(a["first-release-date"] || "9999").localeCompare(String(b["first-release-date"] || "9999"))
       );
 
       const vinylRecords = [];
       const seenReleases = new Set();
       const seenEditions = new Set();
       const releaseDiagnostics = [];
+
+      // If recording-to-release links did not yield a vinyl edition, search the
+      // release index directly. This catches vinyl singles whose track links
+      // are missing or incomplete in the recording index.
+      let usedReleaseSearchFallback = false;
+      const searchNamedReleases = async () => {
+        if (!title || !artist || Date.now() >= this.deadline) return;
+        const releaseQuery = `release:"${escapeLucenePhrase(title)}" AND artistname:"${escapeLucenePhrase(artist)}" AND ${VINYL_FORMAT_QUERY}`;
+        const releaseSearchResponse = await this.fetchMusicBrainz("release/", {
+          query: releaseQuery,
+          fmt: "json",
+          limit: "100",
+        });
+        if (releaseSearchResponse.error) incomplete = true;
+        usedReleaseSearchFallback = true;
+        const releaseCandidates = (Array.isArray(releaseSearchResponse.data?.releases) ? releaseSearchResponse.data.releases : []).sort((a,b) => {
+          const rank = x => ((x.media || []).some(m => /vinyl/i.test(String(m.format || "")))?1000:0)+(trackMatches(x.title,title)?100:0)+(artistMatches(artistName(x),artist)?50:0)+Number(x.score||0)/100;
+          return rank(b)-rank(a);
+        });
+        if (releaseCandidates.length > 5) incomplete = true;
+        for (const candidate of releaseCandidates.filter(c => !(c.media || []).length || (c.media || []).some(m => !m.format || /vinyl/i.test(m.format))).slice(0, 5)) {
+          if (Date.now() >= this.deadline) { incomplete = true; break; }
+          if (!MBID_PATTERN.test(candidate.id || "") || seenReleases.has(candidate.id)) continue;
+          const detailResponse = await this.fetchMusicBrainz(`release/${candidate.id}`, {
+            inc: "media+recordings+artist-credits+labels+release-groups",
+            fmt: "json",
+          });
+          if (detailResponse.error) { incomplete = true; continue; }
+          const release = detailResponse.data;
+          const media = Array.isArray(release.media) ? release.media : [];
+          const vinylMedia = media.filter(medium => /vinyl/i.test(String(medium.format || "")));
+          if (!vinylMedia.length) continue;
+          const matchingTracks = vinylMedia.flatMap(medium => (medium.tracks || []).filter(track => {
+            return trackMatches(track.title || track.recording?.title, title) && artistMatches(artistName(track.recording || track) || artistName(release), artist);
+          }).map(track => ({ track, medium })));
+          if (!matchingTracks.length) continue;
+          seenReleases.add(release.id);
+          const group = release["release-group"] || {};
+          vinylRecords.push({
+            id: release.id,
+            title: release.title || "",
+            artist: artistName(release),
+            date: release.date || "",
+            country: release.country || "",
+            barcode: release.barcode || "",
+            status: release.status || "",
+            labels: (release["label-info"] || []).map(info => ({ label: info.label?.name || "", catalogNumber: info["catalog-number"] || "" })),
+            formats: [...new Set(vinylMedia.map(medium => medium.format || "Vinyl"))],
+            releaseGroup: { id: group.id || "", title: group.title || "", primaryType: group["primary-type"] || "" },
+            matchedTrack: matchingTracks[0].track.title || matchingTracks[0].track.recording?.title || title,
+            matchedTrackArtist: artistName(release),
+            recordingId: matchingTracks[0].track.recording?.id || "",
+          });
+        }
+      };
+      // A crowded recording index can bury the original single behind live/CD entries.
+      if (prioritizedRecordings.length > MB_CANDIDATES) await searchNamedReleases();
 
       // Browse releases directly by recording MBID. MusicBrainz supports
       // /release?recording=<recording MBID>; requesting media is essential
@@ -680,59 +742,7 @@ export class MusicBrainzQueue {
         }
       }
 
-      // If recording-to-release links did not yield a vinyl edition, search the
-      // release index directly. This catches vinyl singles whose track links
-      // are missing or incomplete in the recording index.
-      let usedReleaseSearchFallback = false;
-      if (vinylRecords.length === 0 && title && artist && Date.now() < this.deadline) {
-        const releaseQuery = `release:"${escapeLucenePhrase(title)}" AND artistname:"${escapeLucenePhrase(artist)}" AND format:vinyl`;
-        const releaseSearchResponse = await this.fetchMusicBrainz("release/", {
-          query: releaseQuery,
-          fmt: "json",
-          limit: "100",
-        });
-        if (releaseSearchResponse.error) incomplete = true;
-        usedReleaseSearchFallback = true;
-        const releaseCandidates = (Array.isArray(releaseSearchResponse.data?.releases) ? releaseSearchResponse.data.releases : []).sort((a,b) => {
-          const rank = x => (trackMatches(x.title,title)?100:0)+(artistMatches(artistName(x),artist)?50:0)+Number(x.score||0)/100;
-          return rank(b)-rank(a);
-        });
-        if (releaseCandidates.length > 5) incomplete = true;
-        for (const candidate of releaseCandidates.slice(0, 5)) {
-          if (Date.now() >= this.deadline) { incomplete = true; break; }
-          if (!MBID_PATTERN.test(candidate.id || "") || seenReleases.has(candidate.id)) continue;
-          const detailResponse = await this.fetchMusicBrainz(`release/${candidate.id}`, {
-            inc: "media+recordings+artist-credits+labels+release-groups",
-            fmt: "json",
-          });
-          if (detailResponse.error) { incomplete = true; continue; }
-          const release = detailResponse.data;
-          const media = Array.isArray(release.media) ? release.media : [];
-          const vinylMedia = media.filter(medium => /vinyl/i.test(String(medium.format || "")));
-          if (!vinylMedia.length) continue;
-          const matchingTracks = vinylMedia.flatMap(medium => (medium.tracks || []).filter(track => {
-            return trackMatches(track.title || track.recording?.title, title) && artistMatches(artistName(track.recording || track) || artistName(release), artist);
-          }).map(track => ({ track, medium })));
-          if (!matchingTracks.length) continue;
-          seenReleases.add(release.id);
-          const group = release["release-group"] || {};
-          vinylRecords.push({
-            id: release.id,
-            title: release.title || "",
-            artist: artistName(release),
-            date: release.date || "",
-            country: release.country || "",
-            barcode: release.barcode || "",
-            status: release.status || "",
-            labels: (release["label-info"] || []).map(info => ({ label: info.label?.name || "", catalogNumber: info["catalog-number"] || "" })),
-            formats: [...new Set(vinylMedia.map(medium => medium.format || "Vinyl"))],
-            releaseGroup: { id: group.id || "", title: group.title || "", primaryType: group["primary-type"] || "" },
-            matchedTrack: matchingTracks[0].track.title || matchingTracks[0].track.recording?.title || title,
-            matchedTrackArtist: artistName(release),
-            recordingId: matchingTracks[0].track.recording?.id || "",
-          });
-        }
-      }
+      if (!usedReleaseSearchFallback && vinylRecords.length === 0) await searchNamedReleases();
 
       result = {
         count: Number(recordingResponse.data.count || recordings.length),

@@ -97,3 +97,17 @@ test("failed recording browse uses independently verified release search",async(
   const data=await (await q.requestMusicBrainz(creepTask)).json();
   assert.equal(data.resultCount,1);assert.equal(data.usedReleaseSearchFallback,true);assert.equal(data.status,"partial");
 });
+
+test("crowded recording index: verified named vinyl releases are checked before recording browse",async()=>{
+  const q=mockQueue();
+  const rows=Array.from({length:15},(_,i)=>({id:"11111111-1111-4111-8111-"+String(i).padStart(12,"0"),title:"Creep","artist-credit":radiohead}));
+  let named=false;
+  q.fetchMusicBrainz=async(path,params)=>{
+    if(path==="recording/")return {data:{count:100,recordings:rows}};
+    if(path==="release/"&&!params.recording){named=true;assert.match(params.query,/format:"12 vinyl"/);return {data:{releases:[{id:vinylId,title:"Creep",media:[{format:'12" Vinyl'}]}]}};}
+    if(path==="release/"+vinylId)return {data:{id:vinylId,title:"Creep","artist-credit":radiohead,media:[{format:'12" Vinyl',tracks:[{title:"Creep",recording:{id:recordingId,"artist-credit":radiohead}}]}]}};
+    assert.ok(named);return {data:{releases:[]}};
+  };
+  const data=await (await q.requestMusicBrainz(creepTask)).json();
+  assert.equal(data.resultCount,1);assert.equal(data.results[0].id,vinylId);
+});

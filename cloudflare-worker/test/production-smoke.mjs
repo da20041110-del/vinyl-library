@@ -17,8 +17,13 @@ async function get(path, params = {}) {
   assert.ok(response.ok, "HTTP " + response.status);
   return data;
 }
-const diagnostic = await get("/api/diagnostics");
-assert.equal(diagnostic.revision, "track-recovery-v23", "Production revision does not match the expected fix");
+let diagnostic;
+for(let attempt=0;attempt<10;attempt++){
+  diagnostic=await get("/api/diagnostics");
+  if(diagnostic.revision==="vinyl-priority-v24")break;
+  if(attempt<9)await new Promise(r=>setTimeout(r,6000));
+}
+assert.equal(diagnostic.revision, "vinyl-priority-v24", "Production revision does not match the expected fix");
 const result = await get("/api/track-search", { query:"Creep", artist:"Radiohead" });
 assert.ok(result.results?.some(r => (r.formats || []).some(f => /vinyl/i.test(f)) && /radiohead/i.test(r.matchedTrackArtist || r.artist || "") && /creep/i.test(r.matchedTrack || "")), "No verified Radiohead Creep vinyl result in production");
 console.log("PASS: Creep vinyl search returns a matching result.");
