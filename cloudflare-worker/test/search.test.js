@@ -61,3 +61,39 @@ test("katakana title expands known phonetic title and uses selected artist",()=>
 test("half-width kana normalize to full width",()=>{
   assert.equal(buildSuggestionQuery("artist","ﾋﾞｰﾄﾙ"),buildSuggestionQuery("artist","ビートル"));
 });
+
+const recordingId="11111111-1111-4111-8111-111111111111";
+const vinylId="52fa0b53-4bad-4bbe-b23b-d82233500fc7";
+const cdId="22222222-2222-4222-8222-222222222222";
+const radiohead=[{name:"Radiohead"}];
+function mockQueue(){
+  const store=new Map();
+  const q=new MusicBrainzQueue({storage:{get:async k=>store.get(k),put:async(k,v)=>store.set(k,v),list:async()=>store,delete:async k=>store.delete(k)}},{});
+  q.deadline=Date.now()+42000;
+  return q;
+}
+const creepTask={path:"recording/",searchMode:"track-vinyl",searchQuery:"Creep",searchArtist:"Radiohead",recordingParams:{query:'recording:"Creep" AND artist:"Radiohead" AND format:vinyl',fmt:"json"}};
+test("Radiohead Creep regression: lightweight recording browse returns a vinyl edition and excludes CD",async()=>{
+  const q=mockQueue();
+  let searches=0;
+  q.fetchMusicBrainz=async(path,params)=>{
+    if(path==="recording/"){searches++;return {data:{count:1,recordings:[{id:recordingId,title:"Creep","artist-credit":radiohead}]}};}
+    assert.equal(path,"release/");assert.equal(params.recording,recordingId);
+    assert.equal(params.inc,"media+artist-credits+labels+release-groups");
+    return {data:{releases:[{id:vinylId,title:"Creep","artist-credit":radiohead,media:[{format:'12" Vinyl'}]},{id:cdId,title:"Creep",media:[{format:"CD"}]}]}};
+  };
+  const data=await (await q.requestMusicBrainz(creepTask)).json();
+  assert.equal(searches,1);assert.equal(data.resultCount,1);assert.equal(data.results[0].id,vinylId);
+});
+test("failed recording browse uses independently verified release search",async()=>{
+  const q=mockQueue();
+  q.fetchMusicBrainz=async(path,params)=>{
+    if(path==="recording/")return {data:{count:1,recordings:[{id:recordingId,title:"Creep","artist-credit":radiohead}]}};
+    if(path==="release/"&&params.recording)return {error:Response.json({}, {status:503})};
+    if(path==="release/")return {data:{releases:[{id:vinylId,title:"Creep","artist-credit":radiohead}]}};
+    assert.equal(path,"release/"+vinylId);
+    return {data:{id:vinylId,title:"Creep","artist-credit":radiohead,media:[{format:'12" Vinyl',tracks:[{title:"Creep",recording:{id:recordingId,title:"Creep","artist-credit":radiohead}}]}]}};
+  };
+  const data=await (await q.requestMusicBrainz(creepTask)).json();
+  assert.equal(data.resultCount,1);assert.equal(data.usedReleaseSearchFallback,true);assert.equal(data.status,"partial");
+});
