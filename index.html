@@ -180,6 +180,17 @@ function renderTrackResults(items){
     const trackList=document.createElement('div');
     trackList.className='release-tracks';
     detailButton.onclick=()=>loadReleaseTracks(item.id, item.artist||'', trackList, detailButton);
+    card.append(title);
+    if(item.source==='Discogs'||item.discogsSourceUrl){
+      const sourceLink=document.createElement('a');
+      sourceLink.className='mbmeta';
+      sourceLink.href=item.sourceUrl||item.discogsSourceUrl;
+      sourceLink.target='_blank';
+      sourceLink.rel='noopener';
+      sourceLink.textContent='Data provided by Discogs · Discogsで盤情報を見る';
+      sourceLink.style.display='block';
+      card.append(sourceLink);
+    }
     if(item.source==='Discogs') card.append(meta,track,yt);
     else card.append(meta,track,yt,detailButton,trackList);
     el.append(card);
@@ -269,7 +280,7 @@ async function searchTracks(){
     const messages={not_configured:'接続設定が未反映',auth_error:'認証エラー',rate_limited:'利用制限中',unavailable:'接続できません',partial:'一部のみ確認',ok:'確認済み'};
     const mb=result.primarySourceStatus, dc=result.secondarySourceStatus;
     const warnings=[mb&&mb!=='ok'?'MusicBrainz：'+(messages[mb]||mb):'',dc&&dc!=='ok'&&dc!=='not_needed'?'Discogs：'+(messages[dc]||dc):''].filter(Boolean);
-    status.textContent=(result.resultCount||0)+'件のレコード盤（MusicBrainz '+(result.primaryResultCount||0)+'件 / Discogs '+(result.secondaryResultCount||0)+'件）'+(result.truncated?' 検索範囲に上限があるため、ほかにも候補がある場合があります。':'')+(result.cached?'（保存済みの検索結果）':'')+(warnings.length?' '+warnings.join(' / '):'');
+    status.textContent=(result.resultCount||0)+'件のレコード盤（MusicBrainz '+(result.primaryResultCount||0)+'件 / Discogs '+(result.secondaryResultCount||0)+'件）'+(result.mergedDuplicateCount?' 重複'+result.mergedDuplicateCount+'件を統合。':'')+(result.truncated?' 検索範囲に上限があるため、ほかにも候補がある場合があります。':'')+(result.cached?'（保存済みの検索結果）':'')+(warnings.length?' '+warnings.join(' / '):'');
     if(!result.resultCount&&warnings.length)document.getElementById('trackResults').textContent='すべての検索先を正常に確認できていません。レコード盤が存在しないとは限りません。';
   }catch(error){
     status.textContent=error.name==='TimeoutError'||error.name==='AbortError'

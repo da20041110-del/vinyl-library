@@ -149,7 +149,7 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
     if (url.pathname === "/api/health" && request.method === "GET") return jsonResponse({ ok: true, service: "vinyl-library-api", discogsSecretOnWorker: Boolean(env.DISCOGS_TOKEN), revision: SEARCH_REVISION }, 200, headers);
     if (url.pathname === "/api/diagnostics" && request.method === "GET") {
-      const id = env.MUSICBRAINZ_QUEUE.idFromName("musicbrainz-global-queue");
+      const id = env.MUSICBRAINZ_QUEUE.idFromName("discogs-global-queue");
       const stub = env.MUSICBRAINZ_QUEUE.get(id);
       const response = await stub.fetch("https://queue.internal/diagnostics", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
       const body = await response.text();
@@ -225,6 +225,7 @@ export default {
         return jsonResponse({ ...primary, results, resultCount: results.length,
           primaryResultCount: primary.results.length, secondaryResultCount: secondary.results.length,
           primarySourceStatus: primary.status, secondarySourceStatus: secondary.status,
+          mergedDuplicateCount: primary.results.length + secondary.results.length - results.length,
           truncated: Boolean(primary.truncated || secondary.truncated || primary.status === "partial" || secondary.status === "partial"),
           cached: Boolean(primary.cached && secondary.cached), revision: SEARCH_REVISION,
           note: "MusicBrainzとDiscogsを独立して検索します。",
@@ -252,7 +253,7 @@ export class MusicBrainzQueue {
 
   async fetch(request) {
     if (request.method === "POST" && new URL(request.url).pathname === "/diagnostics") {
-      return jsonResponse({ discogsSecretConfigured: Boolean(this.env.DISCOGS_TOKEN), service: "musicbrainz-queue" });
+      return jsonResponse({ discogsSecretConfigured: Boolean(this.env.DISCOGS_TOKEN), service: "search-queue" });
     }
     if (request.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
     let payload;
@@ -553,6 +554,7 @@ export class MusicBrainzQueue {
           continue;
         }
         const releases = Array.isArray(releaseResponse.data.releases) ? releaseResponse.data.releases : [];
+        if (Number(releaseResponse.data["release-count"] || 0) > releases.length) incomplete = true;
         const formats = releases.flatMap(release => (release.media || []).map(medium => medium.format || "(format missing)"));
         releaseDiagnostics.push({
           recordingId: recording.id,
