@@ -281,7 +281,19 @@ async function searchTracks(){
     const mb=result.primarySourceStatus, dc=result.secondarySourceStatus;
     const warnings=[mb&&mb!=='ok'?'MusicBrainz：'+(messages[mb]||mb):'',dc&&dc!=='ok'&&dc!=='not_needed'?'Discogs：'+(messages[dc]||dc):''].filter(Boolean);
     status.textContent=(result.resultCount||0)+'件のレコード盤（MusicBrainz '+(result.primaryResultCount||0)+'件 / Discogs '+(result.secondaryResultCount||0)+'件）'+(result.mergedDuplicateCount?' 重複'+result.mergedDuplicateCount+'件を統合。':'')+(result.truncated?' 検索範囲に上限があるため、ほかにも候補がある場合があります。':'')+(result.cached?'（保存済みの検索結果）':'')+(warnings.length?' '+warnings.join(' / '):'');
+    if(result.discogsRetryAfterSeconds>0)status.textContent+=' Discogsの再試行は約'+Math.ceil(result.discogsRetryAfterSeconds/60)+'分後以降にできます。';
     if(!result.resultCount&&warnings.length)document.getElementById('trackResults').textContent='すべての検索先を正常に確認できていません。レコード盤が存在しないとは限りません。';
+    if(dc&&dc!=='ok'&&dc!=='not_needed'){
+      const link=document.createElement('a');
+      link.className='smallbtn';
+      link.style.display='inline-block';
+      link.style.marginTop='10px';
+      const params=new URLSearchParams({q:[artist,query].filter(Boolean).join(' '),type:'release',format:'Vinyl'});
+      link.href='https://www.discogs.com/search/?'+params.toString();
+      link.target='_blank';link.rel='noopener';
+      link.textContent='Discogs公式サイトで探す';
+      document.getElementById('trackResults').append(link);
+    }
   }catch(error){
     status.textContent=error.name==='TimeoutError'||error.name==='AbortError'
       ?'検索がタイムアウトしました。MusicBrainzの応答に時間がかかっています。少し待って再度お試しください。'

@@ -4,10 +4,10 @@ const USER_AGENT = "VINYL-LIBRARY/0.1.0 (https://github.com/da20041110-del/vinyl
 const MIN_INTERVAL_MS = 1100;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 200;
-const SEARCH_REVISION = "vinyl-priority-v24";
+const SEARCH_REVISION = "discogs-cooldown-v25";
 const VINYL_FORMAT_QUERY = '(format:vinyl OR format:"7 vinyl" OR format:"10 vinyl" OR format:"12 vinyl" OR format:"8 vinyl" OR format:"9 vinyl" OR format:"11 vinyl")';
 const TRACK_BUDGET_MS = 42000;
-const DISCOGS_CANDIDATES = 10;
+const DISCOGS_CANDIDATES = 6;
 const MB_CANDIDATES = 12;
 const DISCOGS_BASE = "https://api.discogs.com/";
 const DISCOGS_USER_AGENT = "VINYL-LIBRARY/0.2.0 +https://github.com/da20041110-del/vinyl-library";
@@ -294,6 +294,7 @@ export default {
         return jsonResponse({ ...primary, results, resultCount: results.length,
           primaryResultCount: primary.results.length, secondaryResultCount: secondary.results.length,
           primarySourceStatus: primary.status, secondarySourceStatus: secondary.status,
+          discogsRetryAfterSeconds: secondary.retryAfterSeconds || null,
           mergedDuplicateCount: primary.results.length + secondary.results.length - results.length,
           truncated: Boolean(primary.truncated || secondary.truncated || primary.status === "partial" || secondary.status === "partial"),
           cached: Boolean(primary.cached && secondary.cached), revision: SEARCH_REVISION,
@@ -322,7 +323,8 @@ export class MusicBrainzQueue {
 
   async fetch(request) {
     if (request.method === "POST" && new URL(request.url).pathname === "/diagnostics") {
-      return jsonResponse({ discogsSecretConfigured: Boolean(this.env.DISCOGS_TOKEN), service: "search-queue" });
+      const cooldown = Number(await this.ctx.storage.get("discogsCooldownUntil") || 0);
+      return jsonResponse({ discogsSecretConfigured: Boolean(this.env.DISCOGS_TOKEN), service: "search-queue", discogsRetryAfterSeconds: Math.max(0, Math.ceil((cooldown - Date.now()) / 1000)) });
     }
     if (request.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
     let payload;
@@ -399,8 +401,10 @@ export class MusicBrainzQueue {
 
   async fetchDiscogs(path, params = {}, deadline = Date.now() + TRACK_BUDGET_MS) {
     if (!this.env.DISCOGS_TOKEN) return { notConfigured: true };
+    const cooldown = Number(await this.ctx.storage.get("discogsCooldownUntil") || 0);
+    if (cooldown > Date.now()) return { error: true, status: 429, retryAfterSeconds: Math.ceil((cooldown - Date.now()) / 1000) };
     const last = (await this.ctx.storage.get("discogsLastRequestAt")) || 0;
-    const wait = Math.max(0, last + 1100 - Date.now());
+    const wait = Math.max(0, last + 2000 - Date.now());
     if (Date.now() + wait >= deadline) return { error: true, status: 504 };
     if (wait) await new Promise(resolve => setTimeout(resolve, wait));
     await this.ctx.storage.put("discogsLastRequestAt", Date.now());
@@ -411,6 +415,15 @@ export class MusicBrainzQueue {
         headers: { accept: "application/json", "user-agent": DISCOGS_USER_AGENT, authorization: `Discogs token=${this.env.DISCOGS_TOKEN}` },
         signal: AbortSignal.timeout(Math.max(1, Math.min(6000, deadline - Date.now()))),
       });
+      const rawRemaining = response.headers.get("X-Discogs-Ratelimit-Remaining");
+      const remaining = rawRemaining === null ? null : Number(rawRemaining);
+      if (response.status === 429 || (remaining !== null && Number.isFinite(remaining) && remaining <= 0)) {
+        const raw = response.headers.get("Retry-After");
+        const seconds = raw !== null && /^\d+$/.test(raw.trim()) ? Number(raw) : raw ? Math.ceil((Date.parse(raw) - Date.now()) / 1000) : 60;
+        const pause = Number.isFinite(seconds) ? Math.max(60, seconds) : 60;
+        await this.ctx.storage.put("discogsCooldownUntil", Date.now() + pause * 1000);
+        if (response.status === 429) return { error: true, status: 429, retryAfterSeconds: pause };
+      }
       if (!response.ok) return { error: true, status: response.status };
       return { data: await response.json() };
     } catch { return { error: true, status: 0 }; }
@@ -438,7 +451,7 @@ export class MusicBrainzQueue {
     const search = await this.fetchDiscogs("database/search", params, deadline);
     const errorStatus = code => code === 401 || code === 403 ? "auth_error" : code === 429 ? "rate_limited" : "unavailable";
     if (search.notConfigured) return { status: "not_configured", results: [] };
-    if (search.error) return { status: errorStatus(search.status), results: [] };
+    if (search.error) return { status: errorStatus(search.status), results: [], retryAfterSeconds: search.retryAfterSeconds || null };
     const candidates = Array.isArray(search.data.results) ? search.data.results : [];
     const results = [];
     const seen = new Set();
@@ -451,7 +464,7 @@ export class MusicBrainzQueue {
       const detail = await this.fetchDiscogs("releases/" + id, {}, deadline);
       if (detail.error || !detail.data) {
         incomplete = true;
-        if (detail.status === 429 || detail.status === 401 || detail.status === 403) return { status: results.length ? "partial" : errorStatus(detail.status), results, truncated: true };
+        if (detail.status === 429 || detail.status === 401 || detail.status === 403) return { status: results.length ? "partial" : errorStatus(detail.status), results, truncated: true, retryAfterSeconds: detail.retryAfterSeconds || null };
         continue;
       }
       const release = detail.data;

@@ -111,3 +111,17 @@ test("crowded recording index: verified named vinyl releases are checked before 
   const data=await (await q.requestMusicBrainz(creepTask)).json();
   assert.equal(data.resultCount,1);assert.equal(data.results[0].id,vinylId);
 });
+
+test("Discogs 429 stores cooldown and blocks repeat upstream calls",async()=>{
+  const q=mockQueue();
+  q.env.DISCOGS_TOKEN="mock";
+  const original=globalThis.fetch;
+  let calls=0;
+  try{
+    globalThis.fetch=async()=>{calls++;return new Response("{}",{status:429,headers:{"Retry-After":"120"}})};
+    const first=await q.fetchDiscogs("database/search",{},Date.now()+20000);
+    assert.equal(first.status,429);assert.equal(first.retryAfterSeconds,120);
+    const second=await q.fetchDiscogs("database/search",{},Date.now()+20000);
+    assert.equal(second.status,429);assert.ok(second.retryAfterSeconds>=119);assert.equal(calls,1);
+  }finally{globalThis.fetch=original}
+});
