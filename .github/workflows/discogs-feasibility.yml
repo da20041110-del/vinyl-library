@@ -9,8 +9,8 @@ permissions:
 jobs:
   sample:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Synthetic fixture and bounded official sample
-        run: python3 experiments/discogs/measure.py --live
+      - name: Compare compact searchable layouts with bounded official sample
+        run: python3 experiments/discogs/benchmark.py

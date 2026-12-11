@@ -1,0 +1,7 @@
+# Second feasibility experiment
+
+The first official-prefix test passed on 2026-12-11: 10,000 releases, 7,409 vinyl releases with indexed tracks, 27,392 track rows; 41,457,467 XML bytes became 2,261,096 compressed shard bytes (v1). These are prefix measurements, not total catalog estimates.
+
+V2 expands the bounded sample to at most 50,000 releases, 32 MiB compressed input, and 256 MiB decompressed XML. It compares the original format and an index with release metadata shared per shard, exact artist-credit search, exact and recognized version-suffix title keys, and 300 reproducible roundtrip tests. It counts special formats and Soul For Real matches without logging any individual real record. Local query timing excludes network and mobile processing. No release assets, real catalog files, or public data distribution are created. A larger prefix still cannot establish catalog-wide coverage or compression. The v2 index is not presumed smaller; compare measured sizes and query quality.
+
+Official Discogs TOS section USER CONTENT specifies a separate license on its Data Dump landing page (https://support.discogs.com/hc/en-us/articles/360009334333-Terms-of-Service). Both the data portal and linked S3 license page were inaccessible from the research browser; third-party CC0 reports are not a substitute for confirming the source license. No production import or publication until confirmed. GitHub's excessive-use policy also applies even where Releases have no explicit total byte cap.
