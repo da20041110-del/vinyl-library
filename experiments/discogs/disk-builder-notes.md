@@ -1,0 +1,7 @@
+# Disk-backed catalog builder prototype
+
+GitHub raw-file range test succeeded: HTTP 206, correct Content-Range, and 512 exact bytes from an 11,136-byte synthetic file (run 48736134139). This is not evidence of Release asset range behavior. GitHub Releases permits at most 1,000 assets per release, each less than 2 GiB (official docs); do not infer permission for unlimited production traffic.
+
+The new builder parses a local gzip XML stream, stages postings in SQLite on disk, and builds one compressed shard at a time. Reject oversized shards and packs; write manifest last. Only synthetic fixtures are executed in CI. Local authorized-file mode requires explicit confirmation of license; no automatic network import or publishing. A full real dump may exceed disk, runtime, hot-shard, or storage limits. Need a measured full-size plan before import; never declare full coverage from a bounded prefix. Format/credit omissions from original parser remain.
+
+Discogs official Terms of Service points to a separate Data Dump license on the landing page; that page remains inaccessible through research browser. Third-party CC0 reports are promising but not direct confirmation. The prior 403 remains unresolved. No additional requests to the dump or real-data publication authorized here. Prefer obtaining official license text and supported download route first. Confirm release-asset transport with a tiny synthetic file before committing to it. Current production application remains unchanged.

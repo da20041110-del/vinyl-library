@@ -12,5 +12,5 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Check bounded GitHub raw range support with synthetic data
-        run: python3 experiments/discogs/range_probe.py
+      - name: Validate disk-backed streaming builder using synthetic records only
+        run: python3 experiments/discogs/disk_builder.py
