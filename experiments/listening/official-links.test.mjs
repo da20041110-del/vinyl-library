@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {searchUrl,matchOfficialLinks,fallbackLinks} from './official-links.mjs';
+const artist='Example Artist',title='Example Song';
+const song=(id,trackName=title,artistName=artist,extra={})=>({kind:'song',trackId:id,trackName,artistName,collectionName:'Example Album',trackViewUrl:'https://music.apple.com/jp/album/example/100?i='+id,previewUrl:'https://invalid.example/audio',...extra});
+test('exact artist/title, no raw audio URL',()=>{const rows=matchOfficialLinks(artist,title,[song(1),song(2,title,'Wrong Artist'),song(3,title+' (Remix)')]);assert.deepEqual(rows.map(x=>x.id),[1]);assert.equal('previewUrl' in rows[0],false)});
+test('remix must match precisely',()=>{assert.deepEqual(matchOfficialLinks(artist,title+' (Puff Daddy Mix)',[song(1),song(2,title+' (Linslee Mix)'),song(3,title+' [Puff Daddy Mix]')]).map(x=>x.id),[3])});
+test('ambiguous editions are separate options; duplicate IDs collapse',()=>{assert.deepEqual(matchOfficialLinks(artist,title,[song(1),song(1),song(2)]).map(x=>x.id),[1,2])});
+test('reject nonofficial, wrong country, mismatched IDs and video',()=>{assert.equal(matchOfficialLinks(artist,title,[song(1,title,artist,{trackViewUrl:'https://music.apple.com.evil.example/jp/album/a/100?i=1'}),song(2,title,artist,{trackViewUrl:'https://music.apple.com/us/album/a/100?i=2'}),song(3,title,artist,{trackViewUrl:'https://music.apple.com/jp/album/a/100?i=4'}),song(5,title,artist,{kind:'music-video'})]).length,0)});
+test('search is Japanese storefront and encoded',()=>{const url=new URL(searchUrl('A & B','Song + Remix'));assert.equal(url.searchParams.get('term'),'A & B Song + Remix');assert.equal(url.searchParams.get('country'),'JP');assert.equal(url.searchParams.get('entity'),'song');assert.throws(()=>searchUrl('',title))});
+test('fallback links preserve title and mix',()=>{const links=fallbackLinks(artist,title+' (Remix)');assert.equal(new URL(links.apple).searchParams.get('term'),artist+' '+title+' (Remix)');assert.ok(new URL(links.youtube).searchParams.get('search_query').includes('(Remix)'))});
