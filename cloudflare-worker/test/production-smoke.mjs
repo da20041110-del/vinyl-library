@@ -11,7 +11,7 @@ async function get(path, params = {}) {
     workerSecretConfigured: data.workerSecretConfigured, queueSecretConfigured: data.queueSecretConfigured,
     resultCount: data.resultCount, primaryResultCount: data.primaryResultCount, secondaryResultCount: data.secondaryResultCount,
     primarySourceStatus: data.primarySourceStatus, secondarySourceStatus: data.secondarySourceStatus,
-    truncated: data.truncated, usedAlbumFallback:data.usedAlbumFallback, albumHints:data.albumHints, recordingCount: data.recordingCount, processedRecordingCount: data.processedRecordingCount,
+    truncated: data.truncated, usedAlbumFallback:data.usedAlbumFallback, usedGroupLookup:data.usedGroupLookup, albumHints:data.albumHints, recordingCount: data.recordingCount, processedRecordingCount: data.processedRecordingCount,
     releaseDiagnostics: (data.releaseDiagnostics || []).slice(0, 12),
     results: (data.results || []).slice(0, 8).map(r => ({ title:r.title, artist:r.artist, formats:r.formats, id:r.id })) }));
   assert.ok(response.ok, "HTTP " + response.status);
@@ -20,15 +20,15 @@ async function get(path, params = {}) {
 let diagnostic;
 for(let attempt=0;attempt<10;attempt++){
   diagnostic=await get("/api/diagnostics");
-  if(diagnostic.revision==="album-recovery-v27")break;
+  if(diagnostic.revision==="edition-links-v28")break;
   if(attempt<9)await new Promise(r=>setTimeout(r,6000));
 }
-assert.equal(diagnostic.revision, "album-recovery-v27", "Production revision does not match the expected fix");
+assert.equal(diagnostic.revision, "edition-links-v28", "Production revision does not match the expected fix");
 const cases=[["Radiohead","Creep"],["Soul For Real","Every Little Thing I Do"]];
 const failed=[];
 for(const [artist,query] of cases){
   const result=await get("/api/track-search",{query,artist,mode:"quick"});
-  const match=result.revision==="album-recovery-v27"&&result.results?.some(r=>(r.formats||[]).some(f=>/vinyl/i.test(f))&&String(r.matchedTrackArtist||r.artist||"").toLowerCase().includes(artist.toLowerCase())&&String(r.matchedTrack||"").toLowerCase().includes(query.toLowerCase()));
+  const match=result.revision==="edition-links-v28"&&result.results?.some(r=>(r.formats||[]).some(f=>/vinyl/i.test(f))&&String(r.matchedTrackArtist||r.artist||"").toLowerCase().includes(artist.toLowerCase())&&String(r.matchedTrack||"").toLowerCase().includes(query.toLowerCase()));
   if(match)console.log("PASS: "+artist+" / "+query);
   else{failed.push(artist+" / "+query);console.log("FAIL: "+artist+" / "+query+"; revision="+result.revision+"; MusicBrainz="+result.primarySourceStatus+"; Discogs="+result.secondarySourceStatus);}
 }

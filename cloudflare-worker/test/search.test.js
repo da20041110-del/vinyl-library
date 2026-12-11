@@ -194,3 +194,35 @@ test("album fallback rejects a vinyl pressing that does not contain the requeste
   const data=await (await q.requestMusicBrainz(task)).json();
   assert.equal(data.usedAlbumFallback,true);assert.equal(data.resultCount,0);
 });
+
+test("canonical group lookup recovers a vinyl pressing missed by release search",async()=>{
+  const q=mockQueue();
+  const groupId="44444444-4444-4444-8444-444444444444";
+  const soul=[{name:"Soul for Real"}],title="Every Little Thing I Do";
+  const task={...creepTask,searchQuery:title,searchArtist:"Soul For Real",quick:true};
+  q.fetchMusicBrainz=async(path,params)=>{
+    if(path==="recording/")return {data:{count:1,recordings:[{id:recordingId,title,"artist-credit":soul,releases:[{title:"Candy Rain","artist-credit":soul,"release-group":{id:groupId}}]}]}};
+    if(path==="release/")return {data:{releases:[]}};
+    if(path==="release-group/"+groupId)return {data:{relations:[{type:"discogs",url:{resource:"https://www.discogs.com/master/204494"}}],releases:[{id:vinylId,media:[{format:"Vinyl"}]}]}};
+    assert.equal(path,"release/"+vinylId);
+    return {data:{id:vinylId,title:"Candy Rain","artist-credit":soul,media:[{format:"Vinyl",tracks:[{title}]}]}};
+  };
+  const result=await (await q.requestMusicBrainz(task)).json();
+  assert.equal(result.usedGroupLookup,true);
+  assert.equal(result.resultCount,1);
+  assert.equal(result.albumHints[0].discogsMasterUrl,"https://www.discogs.com/master/204494");
+});
+test("external Discogs master link is an unverified clue, not a vinyl match",async()=>{
+  const q=mockQueue();
+  const groupId="44444444-4444-4444-8444-444444444444";
+  const soul=[{name:"Soul for Real"}],title="Every Little Thing I Do";
+  const task={...creepTask,searchQuery:title,searchArtist:"Soul For Real",quick:true};
+  q.fetchMusicBrainz=async(path,params)=>{
+    if(path==="recording/")return {data:{count:1,recordings:[{id:recordingId,title,"artist-credit":soul,releases:[{title:"Candy Rain","artist-credit":soul,"release-group":{id:groupId}}]}]}};
+    if(path==="release/")return {data:{releases:[]}};
+    assert.equal(path,"release-group/"+groupId);
+    return {data:{relations:[{type:"discogs",url:{resource:"https://www.discogs.com/master/204494"}}],releases:[{id:cdId,media:[{format:"CD"}]}]}};
+  };
+  const result=await (await q.requestMusicBrainz(task)).json();
+  assert.equal(result.resultCount,0);assert.equal(result.albumHints[0].vinylEditionsListed,0);assert.ok(result.albumHints[0].discogsMasterUrl);
+});

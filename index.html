@@ -297,7 +297,8 @@ async function searchTracks(mode="quick"){
       const label=document.createElement('p');label.textContent='収録作品の手がかり（レコード盤・収録内容は未確認）';hint.append(label);
       result.albumHints.slice(0,3).forEach(item=>{
         const link=document.createElement('a');link.className='smallbtn';link.style.display='inline-block';link.style.margin='4px';
-        link.href='https://www.discogs.com/search/?'+new URLSearchParams({q:[item.artist,item.title].filter(Boolean).join(' '),type:'release',format:'Vinyl'}).toString();
+        const master=String(item.discogsMasterUrl||'');
+        link.href=/^https:\/\/(?:www\.)?discogs\.com\/master\/[0-9]+(?:[-/][^?#]*)?$/i.test(master)?master:'https://www.discogs.com/search/?'+new URLSearchParams({q:[item.artist,item.title].filter(Boolean).join(' '),type:'release',format:'Vinyl'}).toString();
         link.target='_blank';link.rel='noopener';link.textContent=item.title;hint.append(link);
       });
       document.getElementById('trackResults').append(hint);
