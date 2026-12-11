@@ -12,5 +12,5 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Synthetic pack and range benchmark (no upstream access)
-        run: python3 experiments/discogs/pack_benchmark.py
+      - name: Check bounded GitHub raw range support with synthetic data
+        run: python3 experiments/discogs/range_probe.py
