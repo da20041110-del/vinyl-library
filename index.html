@@ -292,7 +292,17 @@ async function searchTracks(mode="quick"){
     status.textContent=records.length+'件のレコード盤（MusicBrainz '+(result.primaryResultCount||0)+'件 / Discogs '+(result.secondaryResultCount||0)+'件）'+(result.mergedDuplicateCount?' 重複'+result.mergedDuplicateCount+'件を統合。':'')+(result.quickStopped?' 優先候補を確認しました。追加検索もできます。':result.truncated?' 検索範囲に上限があるため、ほかにも候補がある場合があります。':'')+(result.cached?'（保存済みの検索結果）':'')+(warnings.length?' '+warnings.join(' / '):'');
     if(result.discogsRetryAfterSeconds>0)status.textContent+=' Discogsの再試行は約'+Math.ceil(result.discogsRetryAfterSeconds/60)+'分後以降にできます。';
     if(!records.length&&warnings.length)document.getElementById('trackResults').textContent='すべての検索先を正常に確認できていません。レコード盤が存在しないとは限りません。';
-    if(!detailed&&(result.quickStopped||result.truncated)&&records.length){
+    if(!records.length&&Array.isArray(result.albumHints)&&result.albumHints.length){
+      const hint=document.createElement('div');hint.className='mbempty';
+      const label=document.createElement('p');label.textContent='収録作品の手がかり（レコード盤・収録内容は未確認）';hint.append(label);
+      result.albumHints.slice(0,3).forEach(item=>{
+        const link=document.createElement('a');link.className='smallbtn';link.style.display='inline-block';link.style.margin='4px';
+        link.href='https://www.discogs.com/search/?'+new URLSearchParams({q:[item.artist,item.title].filter(Boolean).join(' '),type:'release',format:'Vinyl'}).toString();
+        link.target='_blank';link.rel='noopener';link.textContent=item.title;hint.append(link);
+      });
+      document.getElementById('trackResults').append(hint);
+    }
+    if(!detailed&&(result.quickStopped||result.truncated)){
       const more=document.createElement('button');more.type='button';more.className='outline';more.style.width='100%';more.style.marginTop='12px';more.dataset.moreSearch='1';more.textContent='さらにレコード盤を探す';
       more.onclick=()=>{if(document.getElementById('trackQuery').value.trim()===query&&document.getElementById('trackArtist').value.trim()===artist)searchTracks('full');};
       document.getElementById('trackResults').append(more);

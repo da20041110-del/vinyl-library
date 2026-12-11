@@ -160,3 +160,37 @@ test("Discogs quick mode stops only after verified vinyl results",async()=>{
   const result=await q.searchDiscogsVinyl("Creep","Radiohead",Date.now()+10000,true);
   assert.equal(details,3);assert.equal(result.quickStopped,true);assert.equal(result.results.length,3);
 });
+
+test("album fallback finds a verified vinyl track despite CD-only recording association", async()=>{
+  const q=mockQueue();
+  const albumId="33333333-3333-4333-8333-333333333333";
+  const groupId="44444444-4444-4444-8444-444444444444";
+  const soul=[{name:"Soul for Real"}], title="Every Little Thing I Do";
+  const task={...creepTask,searchQuery:title,searchArtist:"Soul For Real",quick:true};
+  let albumLookup=false;
+  q.fetchMusicBrainz=async(path,params)=>{
+    if(path==="recording/")return {data:{count:1,recordings:[{id:recordingId,title,"artist-credit":soul,releases:[{id:cdId,title:"Candy Rain","artist-credit":soul,"release-group":{id:groupId,"primary-type":"Album"},media:[{format:"CD"}]}]}]}};
+    if(path==="release/"&&params.recording)return {data:{releases:[{id:cdId,title:"Candy Rain","artist-credit":soul,media:[{format:"CD"}]}]}};
+    if(path==="release/"&&!params.recording){
+      if(!params.query.includes("rgid:"+groupId))return {data:{releases:[]}};
+      albumLookup=true;return {data:{releases:[{id:albumId,title:"Candy Rain",media:[{format:'12" Vinyl'}]}]}};
+    }
+    assert.equal(path,"release/"+albumId);
+    return {data:{id:albumId,title:"Candy Rain","artist-credit":soul,media:[{format:'12" Vinyl',tracks:[{title,recording:{id:vinylId,"artist-credit":soul}}]}]}};
+  };
+  const data=await (await q.requestMusicBrainz(task)).json();
+  assert.ok(albumLookup);assert.equal(data.usedAlbumFallback,true);assert.equal(data.resultCount,1);assert.equal(data.results[0].id,albumId);
+});
+test("album fallback rejects a vinyl pressing that does not contain the requested track",async()=>{
+  const q=mockQueue();
+  const soul=[{name:"Soul for Real"}], title="Every Little Thing I Do";
+  const task={...creepTask,searchQuery:title,searchArtist:"Soul For Real",quick:true};
+  q.fetchMusicBrainz=async(path,params)=>{
+    if(path==="recording/")return {data:{count:1,recordings:[{id:recordingId,title,"artist-credit":soul,releases:[{title:"Candy Rain","artist-credit":soul}]}]}};
+    if(path==="release/"&&params.recording)return {data:{releases:[]}};
+    if(path==="release/")return {data:{releases:params.query.includes('release:"Candy Rain"')?[{id:vinylId,title:"Candy Rain",media:[{format:"Vinyl"}]}]:[]}};
+    return {data:{id:vinylId,title:"Candy Rain","artist-credit":soul,media:[{format:"Vinyl",tracks:[{title:"Candy Rain"}]}]}};
+  };
+  const data=await (await q.requestMusicBrainz(task)).json();
+  assert.equal(data.usedAlbumFallback,true);assert.equal(data.resultCount,0);
+});

@@ -4,7 +4,7 @@ const USER_AGENT = "VINYL-LIBRARY/0.1.0 (https://github.com/da20041110-del/vinyl
 const MIN_INTERVAL_MS = 1100;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 200;
-const SEARCH_REVISION = "quick-search-v26";
+const SEARCH_REVISION = "album-recovery-v27";
 const VINYL_FORMAT_QUERY = '(format:vinyl OR format:"7 vinyl" OR format:"10 vinyl" OR format:"12 vinyl" OR format:"8 vinyl" OR format:"9 vinyl" OR format:"11 vinyl")';
 const TRACK_BUDGET_MS = 42000;
 const QUICK_MB_BROWSES = 2;
@@ -501,7 +501,7 @@ export class MusicBrainzQueue {
     const cacheIdentity = isArtistFirst
       ? `search:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}`
       : `${resource}?${params.toString()}`;
-    const cacheKey = `cache:v26:${payload.searchMode === "track-vinyl" ? `track:${JSON.stringify([String(payload.searchQuery || "").toLocaleLowerCase().trim(), String(payload.searchArtist || "").toLocaleLowerCase().trim(), Boolean(payload.quick)])}` : cacheIdentity}`;
+    const cacheKey = `cache:v27:${payload.searchMode === "track-vinyl" ? `track:${JSON.stringify([String(payload.searchQuery || "").toLocaleLowerCase().trim(), String(payload.searchArtist || "").toLocaleLowerCase().trim(), Boolean(payload.quick)])}` : cacheIdentity}`;
     const cached = await this.ctx.storage.get(cacheKey);
     if (cached && Date.now() - cached.savedAt < (cached.ttlMs || CACHE_TTL_MS)) {
       return jsonResponse({ ...cached.data, cached: true });
@@ -621,21 +621,36 @@ export class MusicBrainzQueue {
       const seenReleases = new Set();
       const seenEditions = new Set();
       const releaseDiagnostics = [];
+      const albumHints = new Map();
+      const checkedReleaseDetails = new Set();
+      let usedAlbumFallback = false;
+      const addAlbumHint = release => {
+        const name = String(release.title || "").trim();
+        const group = release["release-group"] || {};
+        const groupId = MBID_PATTERN.test(group.id || "") ? group.id : "";
+        const credited = artistName(release) || artist;
+        if (!name || trackMatches(name, title) || !credited) return;
+        const key = groupId || JSON.stringify([normalizeMatch(name),normalizeMatch(credited)]);
+        if (!albumHints.has(key)) albumHints.set(key,{ name, groupId, artist: credited, score: (artistMatches(credited,artist)?100:0) + (group["primary-type"] === "Album"?20:0) });
+      };
+      for (const recording of prioritizedRecordings.slice(0,MB_CANDIDATES)) {
+        for (const release of recording.releases || []) addAlbumHint(release);
+      }
 
       // If recording-to-release links did not yield a vinyl edition, search the
       // release index directly. This catches vinyl singles whose track links
       // are missing or incomplete in the recording index.
       let usedReleaseSearchFallback = false;
-      const searchNamedReleases = async () => {
-        if (!title || !artist || Date.now() >= this.deadline) return;
-        const releaseQuery = `release:"${escapeLucenePhrase(title)}" AND artistname:"${escapeLucenePhrase(artist)}" AND ${VINYL_FORMAT_QUERY}`;
+      const searchNamedReleases = async (albumQuery = null) => {
+        if (!title || (!artist && !albumQuery) || Date.now() >= this.deadline) return;
+        const releaseQuery = albumQuery || `release:"${escapeLucenePhrase(title)}" AND artistname:"${escapeLucenePhrase(artist)}" AND ${VINYL_FORMAT_QUERY}`;
         const releaseSearchResponse = await this.fetchMusicBrainz("release/", {
           query: releaseQuery,
           fmt: "json",
           limit: "100",
         });
         if (releaseSearchResponse.error) { incomplete = true; upstreamFailed = true; }
-        usedReleaseSearchFallback = true;
+        if (!albumQuery) usedReleaseSearchFallback = true;
         const releaseCandidates = (Array.isArray(releaseSearchResponse.data?.releases) ? releaseSearchResponse.data.releases : []).sort((a,b) => {
           const rank = x => ((x.media || []).some(m => /vinyl/i.test(String(m.format || "")))?1000:0)+(trackMatches(x.title,title)?100:0)+(artistMatches(artistName(x),artist)?50:0)+Number(x.score||0)/100;
           return rank(b)-rank(a);
@@ -645,8 +660,9 @@ export class MusicBrainzQueue {
         for (const candidate of releaseCandidates.filter(c => !(c.media || []).length || (c.media || []).some(m => !m.format || /vinyl/i.test(m.format))).slice(0, 5)) {
           if (quick && namedChecked >= QUICK_NAMED_DETAILS && vinylRecords.length) { quickStopped = true; break; }
           if (Date.now() >= this.deadline) { incomplete = true; break; }
-          if (!MBID_PATTERN.test(candidate.id || "") || seenReleases.has(candidate.id)) continue;
+          if (!MBID_PATTERN.test(candidate.id || "") || seenReleases.has(candidate.id) || checkedReleaseDetails.has(candidate.id)) continue;
           namedChecked++;
+          checkedReleaseDetails.add(candidate.id);
           const detailResponse = await this.fetchMusicBrainz(`release/${candidate.id}`, {
             inc: "media+recordings+artist-credits+labels+release-groups",
             fmt: "json",
@@ -674,10 +690,18 @@ export class MusicBrainzQueue {
             formats: [...new Set(vinylMedia.map(medium => medium.format || "Vinyl"))],
             releaseGroup: { id: group.id || "", title: group.title || "", primaryType: group["primary-type"] || "" },
             matchedTrack: matchingTracks[0].track.title || matchingTracks[0].track.recording?.title || title,
-            matchedTrackArtist: artistName(release),
+            matchedTrackArtist: artistName(matchingTracks[0].track.recording || matchingTracks[0].track) || artistName(release),
             recordingId: matchingTracks[0].track.recording?.id || "",
           });
         }
+      };
+      const searchAlbumEditions = async () => {
+        if (usedAlbumFallback || !albumHints.size || Date.now() + 2500 >= this.deadline) return;
+        usedAlbumFallback = true;
+        const hints = [...albumHints.values()].sort((a,b)=>b.score-a.score).slice(0,quick?3:5);
+        // The CD or digital recording can identify an album whose vinyl uses a different recording ID.
+        const clauses = hints.map(h => h.groupId ? `rgid:${h.groupId}` : `(release:"${escapeLucenePhrase(h.name)}" AND artistname:"${escapeLucenePhrase(h.artist)}")`);
+        await searchNamedReleases(`(${clauses.join(" OR ")}) AND ${VINYL_FORMAT_QUERY}`);
       };
       // A crowded recording index can bury the original single behind live/CD entries.
       if (prioritizedRecordings.length > MB_CANDIDATES) await searchNamedReleases();
@@ -687,6 +711,10 @@ export class MusicBrainzQueue {
       // so each returned edition includes its physical format.
       let browsed = 0;
       for (const recording of prioritizedRecordings.slice(0, MB_CANDIDATES)) {
+        if (browsed === 2 && !vinylRecords.length && albumHints.size) {
+          if (!usedReleaseSearchFallback && artist) await searchNamedReleases();
+          if (!vinylRecords.length) await searchAlbumEditions();
+        }
         if (quick && browsed >= QUICK_MB_BROWSES && vinylRecords.length) { quickStopped = true; break; }
         if (Date.now() >= this.deadline - (vinylRecords.length ? 0 : 12000)) { incomplete = true; break; }
         if (!MBID_PATTERN.test(recording.id || "")) continue;
@@ -716,6 +744,7 @@ export class MusicBrainzQueue {
           continue;
         }
         const releases = Array.isArray(releaseResponse.data.releases) ? releaseResponse.data.releases : [];
+        for (const release of releases) addAlbumHint(release);
         if (Number(releaseResponse.data["release-count"] || 0) > releases.length) incomplete = true;
         const formats = releases.flatMap(release => (release.media || []).map(medium => medium.format || "(format missing)"));
         releaseDiagnostics.push({
@@ -774,6 +803,7 @@ export class MusicBrainzQueue {
       }
 
       if (!usedReleaseSearchFallback && vinylRecords.length === 0) await searchNamedReleases();
+      if (vinylRecords.length === 0) await searchAlbumEditions();
 
       result = {
         count: Number(recordingResponse.data.count || recordings.length),
@@ -790,6 +820,8 @@ export class MusicBrainzQueue {
         usedFormatFallback,
         usedArtistNameFallback,
         usedReleaseSearchFallback,
+        usedAlbumFallback,
+        albumHints: [...albumHints.values()].sort((a,b)=>b.score-a.score).slice(0,8).map(h=>({title:h.name,artist:h.artist})),
         candidatePreview: prioritizedRecordings.slice(0, 30).map(item => ({
           id: item.id || "",
           title: item.title || "",
