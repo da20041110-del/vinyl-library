@@ -12,5 +12,5 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Compare compact searchable layouts with bounded official sample
-        run: python3 experiments/discogs/benchmark.py
+      - name: Synthetic pack and range benchmark (no upstream access)
+        run: python3 experiments/discogs/pack_benchmark.py
