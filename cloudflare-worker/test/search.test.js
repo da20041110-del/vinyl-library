@@ -125,3 +125,38 @@ test("Discogs 429 stores cooldown and blocks repeat upstream calls",async()=>{
     assert.equal(second.status,429);assert.ok(second.retryAfterSeconds>=119);assert.equal(calls,1);
   }finally{globalThis.fetch=original}
 });
+
+test("quick search stops after verified records, full search remains separate",async()=>{
+  const q=mockQueue();
+  const rows=Array.from({length:5},(_,i)=>({id:"11111111-1111-4111-8111-"+String(i).padStart(12,"0"),title:"Creep","artist-credit":radiohead}));
+  let browses=0;
+  q.fetchMusicBrainz=async(path,params)=>{
+    if(path==="recording/")return {data:{count:5,recordings:rows}};
+    assert.equal(path,"release/");assert.ok(params.recording);browses++;
+    return {data:{releases:[{id:vinylId,title:"Creep","artist-credit":radiohead,media:[{format:'12" Vinyl'}]}]}};
+  };
+  const first=await (await q.requestMusicBrainz({...creepTask,quick:true})).json();
+  assert.equal(first.resultCount,1);assert.equal(first.quickStopped,true);assert.equal(browses,2);
+  const cached=await (await q.requestMusicBrainz({...creepTask,quick:true})).json();
+  assert.equal(cached.cached,true);assert.equal(browses,2);
+  const full=await (await q.requestMusicBrainz({...creepTask,quick:false})).json();
+  assert.equal(full.quickStopped,false);assert.equal(browses,7);
+});
+test("quick search continues beyond early candidates if none verified",async()=>{
+  const q=mockQueue();
+  const rows=Array.from({length:4},(_,i)=>({id:"11111111-1111-4111-8111-"+String(i).padStart(12,"0"),title:"Creep","artist-credit":radiohead}));
+  let browses=0;
+  q.fetchMusicBrainz=async(path,params)=>{
+    if(path==="recording/")return {data:{count:4,recordings:rows}};
+    assert.equal(path,"release/");browses++;
+    return {data:{releases:browses===3?[{id:vinylId,title:"Creep","artist-credit":radiohead,media:[{format:'12" Vinyl'}]}]:[]}};
+  };
+  const result=await (await q.requestMusicBrainz({...creepTask,quick:true})).json();
+  assert.equal(result.resultCount,1);assert.equal(browses,3);
+});
+test("Discogs quick mode stops only after verified vinyl results",async()=>{
+  const q=mockQueue();q.env.DISCOGS_TOKEN="mock";let details=0;
+  q.fetchDiscogs=async(path)=>path==="database/search"?{data:{results:[1,2,3,4,5,6].map(id=>({id}))}}:(details++,{data:{title:"Creep",artists:radiohead,formats:[{name:"Vinyl"}],tracklist:[{title:"Creep",position:"A1"}]}});
+  const result=await q.searchDiscogsVinyl("Creep","Radiohead",Date.now()+10000,true);
+  assert.equal(details,3);assert.equal(result.quickStopped,true);assert.equal(result.results.length,3);
+});

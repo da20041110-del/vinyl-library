@@ -4,9 +4,12 @@ const USER_AGENT = "VINYL-LIBRARY/0.1.0 (https://github.com/da20041110-del/vinyl
 const MIN_INTERVAL_MS = 1100;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 200;
-const SEARCH_REVISION = "discogs-cooldown-v25";
+const SEARCH_REVISION = "quick-search-v26";
 const VINYL_FORMAT_QUERY = '(format:vinyl OR format:"7 vinyl" OR format:"10 vinyl" OR format:"12 vinyl" OR format:"8 vinyl" OR format:"9 vinyl" OR format:"11 vinyl")';
 const TRACK_BUDGET_MS = 42000;
+const QUICK_MB_BROWSES = 2;
+const QUICK_NAMED_DETAILS = 2;
+const QUICK_DISCOGS_DETAILS = 3;
 const DISCOGS_CANDIDATES = 6;
 const MB_CANDIDATES = 12;
 const DISCOGS_BASE = "https://api.discogs.com/";
@@ -252,6 +255,7 @@ export default {
       task = {
         path: "recording/",
         searchMode: "track-vinyl",
+        quick: url.searchParams.get("mode") === "quick",
         searchQuery: query,
         searchArtist: artist,
         recordingParams: { query: `recording:"${phrase}"${artistPhrase} AND ${VINYL_FORMAT_QUERY}`, fmt: "json", limit: "100" },
@@ -287,7 +291,7 @@ export default {
         const [primary, secondary] = await Promise.all([
           readSource(send(stub, "request", { ...task, deadline })),
           env.DISCOGS_TOKEN
-            ? readSource(send(discogsStub, "discogs", { title: task.searchQuery, artist: task.searchArtist, deadline }))
+            ? readSource(send(discogsStub, "discogs", { title: task.searchQuery, artist: task.searchArtist, quick: task.quick, deadline }))
             : Promise.resolve({ status: "not_configured", results: [] }),
         ]);
         const results = mergeTrackResults(primary.results, secondary.results);
@@ -296,6 +300,8 @@ export default {
           primarySourceStatus: primary.status, secondarySourceStatus: secondary.status,
           discogsRetryAfterSeconds: secondary.retryAfterSeconds || null,
           mergedDuplicateCount: primary.results.length + secondary.results.length - results.length,
+          quick: task.quick,
+          quickStopped: Boolean(primary.quickStopped || secondary.quickStopped),
           truncated: Boolean(primary.truncated || secondary.truncated || primary.status === "partial" || secondary.status === "partial"),
           cached: Boolean(primary.cached && secondary.cached), revision: SEARCH_REVISION,
           note: "MusicBrainzとDiscogsを独立して検索します。",
@@ -433,10 +439,10 @@ export class MusicBrainzQueue {
     const title = String(payload.title || "").trim(), artist = String(payload.artist || "").trim();
     if (!title || title.length > 120 || artist.length > 120) return jsonResponse({ status: "unavailable", results: [] }, 400);
     if (!this.env.DISCOGS_TOKEN) return jsonResponse({ status: "not_configured", results: [], cached: false });
-    const key = "cache:discogs:v21:" + JSON.stringify([normalizeMatch(title), normalizeMatch(artist)]);
+    const key = "cache:discogs:v26:" + JSON.stringify([normalizeMatch(title), normalizeMatch(artist), Boolean(payload.quick)]);
     const cached = await this.ctx.storage.get(key);
     if (cached && cached.data?.status === "ok" && Date.now() - cached.savedAt < cached.ttlMs) return jsonResponse({ ...cached.data, cached: true });
-    const result = await this.searchDiscogsVinyl(title, artist, Number(payload.deadline) || Date.now() + TRACK_BUDGET_MS);
+    const result = await this.searchDiscogsVinyl(title, artist, Number(payload.deadline) || Date.now() + TRACK_BUDGET_MS, Boolean(payload.quick));
     if (result.status === "ok") {
       await this.ctx.storage.put(key, { savedAt: Date.now(), ttlMs: 30 * 60 * 1000, data: result });
       await this.pruneCache();
@@ -444,7 +450,7 @@ export class MusicBrainzQueue {
     return jsonResponse({ ...result, cached: false });
   }
 
-  async searchDiscogsVinyl(title, artist, deadline) {
+  async searchDiscogsVinyl(title, artist, deadline, quick = false) {
     if (!this.env.DISCOGS_TOKEN) return { status: "not_configured", results: [] };
     const params = { type: "release", track: title, format: "Vinyl", per_page: "30", page: "1" };
     if (artist) params.artist = artist;
@@ -455,12 +461,14 @@ export class MusicBrainzQueue {
     const candidates = Array.isArray(search.data.results) ? search.data.results : [];
     const results = [];
     const seen = new Set();
-    let incomplete = false;
+    let incomplete = false, quickStopped = false, checked = 0;
     for (const candidate of candidates.slice(0, DISCOGS_CANDIDATES)) {
+      if (quick && checked >= QUICK_DISCOGS_DETAILS && results.length) { quickStopped = true; break; }
       if (Date.now() >= deadline) { incomplete = true; break; }
       const id = Number(candidate.id);
       if (!Number.isInteger(id) || seen.has(id)) continue;
       seen.add(id);
+      checked++;
       const detail = await this.fetchDiscogs("releases/" + id, {}, deadline);
       if (detail.error || !detail.data) {
         incomplete = true;
@@ -484,7 +492,7 @@ export class MusicBrainzQueue {
       const releaseFormats = vinylFormats.flatMap(format => [format.name || "", ...(Array.isArray(format.descriptions) ? format.descriptions : [])]).filter(Boolean);
       results.push({ id: "discogs-" + id, title: release.title || candidate.title || "", artist: releaseArtists.join(", "), date: String(release.year || candidate.year || ""), country: release.country || candidate.country || "", barcode: (release.identifiers || []).find(item => /barcode/i.test(item.type || ""))?.value || "", status: "", labels: (release.labels || []).map(item => ({ label: item.name || "", catalogNumber: item.catno || "" })), formats: [...new Set(releaseFormats)], releaseGroup: { id: release.master_id ? String(release.master_id) : "", title: "", primaryType: "" }, matchedTrack: matchingTrack.title || title, matchedTrackArtist: (matchingTrack.artists || []).map(a => a.name || "").filter(Boolean).join(", ") || releaseArtists.join(", "), recordingId: "", source: "Discogs", sourceUrl: "https://www.discogs.com/release/" + id });
     }
-    return { status: incomplete ? "partial" : "ok", results, truncated: incomplete || candidates.length > DISCOGS_CANDIDATES || Number(search.data.pagination?.items || 0) > candidates.length };
+    return { status: incomplete ? "partial" : "ok", results, quickStopped, truncated: quickStopped || incomplete || candidates.length > DISCOGS_CANDIDATES || Number(search.data.pagination?.items || 0) > candidates.length };
   }
   async requestMusicBrainz(payload) {
     const resource = payload.path.replace(/^\/+/, "");
@@ -493,7 +501,7 @@ export class MusicBrainzQueue {
     const cacheIdentity = isArtistFirst
       ? `search:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}`
       : `${resource}?${params.toString()}`;
-    const cacheKey = `cache:v24:${payload.searchMode === "track-vinyl" ? `track:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}|${String(payload.searchArtist || "").toLocaleLowerCase().trim()}` : cacheIdentity}`;
+    const cacheKey = `cache:v26:${payload.searchMode === "track-vinyl" ? `track:${JSON.stringify([String(payload.searchQuery || "").toLocaleLowerCase().trim(), String(payload.searchArtist || "").toLocaleLowerCase().trim(), Boolean(payload.quick)])}` : cacheIdentity}`;
     const cached = await this.ctx.storage.get(cacheKey);
     if (cached && Date.now() - cached.savedAt < (cached.ttlMs || CACHE_TTL_MS)) {
       return jsonResponse({ ...cached.data, cached: true });
@@ -559,6 +567,9 @@ export class MusicBrainzQueue {
       // as the combined credited-artist field used by the primary query.
       let usedFormatFallback = false;
       let incomplete = false;
+      let upstreamFailed = false;
+      let quickStopped = false;
+      const quick = Boolean(payload.quick);
       let usedArtistNameFallback = false;
       const candidateIds = new Set(recordings.map(item => item.id).filter(Boolean));
       const artist = String(payload.searchArtist || "").trim();
@@ -570,7 +581,7 @@ export class MusicBrainzQueue {
           fmt: "json",
           limit: "100",
         });
-        if (artistNameResponse.error) incomplete = true;
+        if (artistNameResponse.error) { incomplete = true; upstreamFailed = true; }
         for (const item of (artistNameResponse.data?.recordings || [])) {
           if (!item.id || candidateIds.has(item.id)) continue;
           candidateIds.add(item.id);
@@ -623,21 +634,24 @@ export class MusicBrainzQueue {
           fmt: "json",
           limit: "100",
         });
-        if (releaseSearchResponse.error) incomplete = true;
+        if (releaseSearchResponse.error) { incomplete = true; upstreamFailed = true; }
         usedReleaseSearchFallback = true;
         const releaseCandidates = (Array.isArray(releaseSearchResponse.data?.releases) ? releaseSearchResponse.data.releases : []).sort((a,b) => {
           const rank = x => ((x.media || []).some(m => /vinyl/i.test(String(m.format || "")))?1000:0)+(trackMatches(x.title,title)?100:0)+(artistMatches(artistName(x),artist)?50:0)+Number(x.score||0)/100;
           return rank(b)-rank(a);
         });
         if (releaseCandidates.length > 5) incomplete = true;
+        let namedChecked = 0;
         for (const candidate of releaseCandidates.filter(c => !(c.media || []).length || (c.media || []).some(m => !m.format || /vinyl/i.test(m.format))).slice(0, 5)) {
+          if (quick && namedChecked >= QUICK_NAMED_DETAILS && vinylRecords.length) { quickStopped = true; break; }
           if (Date.now() >= this.deadline) { incomplete = true; break; }
           if (!MBID_PATTERN.test(candidate.id || "") || seenReleases.has(candidate.id)) continue;
+          namedChecked++;
           const detailResponse = await this.fetchMusicBrainz(`release/${candidate.id}`, {
             inc: "media+recordings+artist-credits+labels+release-groups",
             fmt: "json",
           });
-          if (detailResponse.error) { incomplete = true; continue; }
+          if (detailResponse.error) { incomplete = true; upstreamFailed = true; continue; }
           const release = detailResponse.data;
           const media = Array.isArray(release.media) ? release.media : [];
           const vinylMedia = media.filter(medium => /vinyl/i.test(String(medium.format || "")));
@@ -671,9 +685,12 @@ export class MusicBrainzQueue {
       // Browse releases directly by recording MBID. MusicBrainz supports
       // /release?recording=<recording MBID>; requesting media is essential
       // so each returned edition includes its physical format.
+      let browsed = 0;
       for (const recording of prioritizedRecordings.slice(0, MB_CANDIDATES)) {
+        if (quick && browsed >= QUICK_MB_BROWSES && vinylRecords.length) { quickStopped = true; break; }
         if (Date.now() >= this.deadline - (vinylRecords.length ? 0 : 12000)) { incomplete = true; break; }
         if (!MBID_PATTERN.test(recording.id || "")) continue;
+        browsed++;
         const releaseResponse = await this.fetchMusicBrainz("release/", {
           recording: recording.id,
           limit: "100",
@@ -682,6 +699,7 @@ export class MusicBrainzQueue {
         });
         if (releaseResponse.error) {
           incomplete = true;
+          upstreamFailed = true;
           let errorMessage = "Unknown MusicBrainz error";
           try {
             const errorBody = await releaseResponse.error.clone().json();
@@ -712,7 +730,7 @@ export class MusicBrainzQueue {
           if (media.some(m => !/vinyl/i.test(String(m.format || "")))) {
             if (Date.now() >= this.deadline) { incomplete = true; break; }
             const detail = await this.fetchMusicBrainz("release/" + release.id, {inc:"recordings+media",fmt:"json"});
-            if (detail.error) { incomplete = true; continue; }
+            if (detail.error) { incomplete = true; upstreamFailed = true; continue; }
             if (!(detail.data.media || []).some(m => /vinyl/i.test(String(m.format || "")) && (m.tracks || []).some(t => t.recording?.id === recording.id))) continue;
           }
           seenReleases.add(release.id);
@@ -761,8 +779,10 @@ export class MusicBrainzQueue {
         count: Number(recordingResponse.data.count || recordings.length),
         recordingCount: recordings.length,
         status: incomplete || prioritizedRecordings.length > MB_CANDIDATES ? "partial" : "ok",
+        quickStopped,
+        quickCacheable: quick && vinylRecords.length > 0 && !upstreamFailed,
         processedRecordingCount: releaseDiagnostics.length,
-        truncated: incomplete || prioritizedRecordings.length > MB_CANDIDATES,
+        truncated: quickStopped || incomplete || prioritizedRecordings.length > MB_CANDIDATES,
         resultCount: vinylRecords.length,
         results: vinylRecords,
         primaryResultCount: vinylRecords.filter(item => item.source !== "Discogs").length,
@@ -792,8 +812,9 @@ export class MusicBrainzQueue {
       }
     }
 
-    if (payload.searchMode !== "track-vinyl" || result.status === "ok") {
-      await this.ctx.storage.put(cacheKey, { savedAt: Date.now(), ttlMs: CACHE_TTL_MS, data: result });
+    if (payload.searchMode !== "track-vinyl" || result.status === "ok" || result.quickCacheable) {
+      const ttlMs = payload.quick ? 15 * 60 * 1000 : CACHE_TTL_MS;
+      await this.ctx.storage.put(cacheKey, { savedAt: Date.now(), ttlMs, data: result });
       await this.pruneCache();
     }
     return jsonResponse({ ...result, cached: false });

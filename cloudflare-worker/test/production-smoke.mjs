@@ -20,11 +20,11 @@ async function get(path, params = {}) {
 let diagnostic;
 for(let attempt=0;attempt<10;attempt++){
   diagnostic=await get("/api/diagnostics");
-  if(diagnostic.revision==="vinyl-priority-v24")break;
+  if(diagnostic.revision==="quick-search-v26")break;
   if(attempt<9)await new Promise(r=>setTimeout(r,6000));
 }
-assert.equal(diagnostic.revision, "vinyl-priority-v24", "Production revision does not match the expected fix");
-const result = await get("/api/track-search", { query:"Creep", artist:"Radiohead" });
+assert.equal(diagnostic.revision, "quick-search-v26", "Production revision does not match the expected fix");
+const result = await get("/api/track-search", { query:"Creep", artist:"Radiohead", mode:"quick" });
 assert.ok(result.results?.some(r => (r.formats || []).some(f => /vinyl/i.test(f)) && /radiohead/i.test(r.matchedTrackArtist || r.artist || "") && /creep/i.test(r.matchedTrack || "")), "No verified Radiohead Creep vinyl result in production");
 console.log("PASS: Creep vinyl search returns a matching result.");
 if (!diagnostic.workerSecretConfigured || !diagnostic.queueSecretConfigured) console.log("WARNING: Discogs Secret is not configured in the active Worker or queue.");

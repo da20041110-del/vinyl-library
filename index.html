@@ -256,33 +256,47 @@ function renderTrackFavoriteAction(query,artist){
   };
   area.append(button);
 }
-async function searchTracks(){
+let trackSearchSequence=0;
+let lastTrackSearch=null;
+async function searchTracks(mode="quick"){
   const query=document.getElementById('trackQuery').value.trim();
   const artist=document.getElementById('trackArtist').value.trim();
   const status=document.getElementById('trackSearchStatus');
   const button=document.getElementById('trackSearch');
   if(!query){status.textContent='曲名を入力してください。';return}
+  if(button.disabled)return;
+  const sequence=++trackSearchSequence;
+  const detailed=mode==='full';
+  const retain=detailed&&lastTrackSearch&&lastTrackSearch.query===query&&lastTrackSearch.artist===artist;
   button.disabled=true;
-  status.textContent='曲名とレコード盤の情報を照合しています。初回は少し時間がかかる場合があります…';
-  document.getElementById('trackResults').innerHTML='';
-  document.getElementById('trackFavoriteAction').innerHTML='';
+  status.textContent=detailed?'追加のレコード盤を確認しています…':'関連性の高いレコード盤を優先して検索しています…';
+  document.getElementById('trackResults').querySelectorAll('[data-more-search]').forEach(el=>el.remove());
+  if(!retain){document.getElementById('trackResults').innerHTML='';document.getElementById('trackFavoriteAction').innerHTML='';lastTrackSearch=null;}
   let searchSucceeded=false;
   try{
-    const params=new URLSearchParams({query});
+    const params=new URLSearchParams({query,mode:detailed?'full':'quick'});
     if(artist)params.set('artist',artist);
     const response=await fetch(MUSICBRAINZ_API+'/api/track-search?'+params.toString(),{
       method:'GET',headers:{'Accept':'application/json'},cache:'no-store',signal:AbortSignal.timeout(60000)
     });
     const result=await response.json();
+    if(sequence!==trackSearchSequence)return;
     if(!response.ok)throw new Error(result.error||'検索に失敗しました。');
     searchSucceeded=true;
-    renderTrackResults(result.results||[]);
+    const records=retain?[...new Map([...lastTrackSearch.results,...(result.results||[])].map(r=>[r.id,r])).values()]:(result.results||[]);
+    lastTrackSearch={query,artist,results:records};
+    renderTrackResults(records);
     const messages={not_configured:'接続設定が未反映',auth_error:'認証エラー',rate_limited:'利用制限中',unavailable:'接続できません',partial:'一部のみ確認',ok:'確認済み'};
     const mb=result.primarySourceStatus, dc=result.secondarySourceStatus;
     const warnings=[mb&&mb!=='ok'?'MusicBrainz：'+(messages[mb]||mb):'',dc&&dc!=='ok'&&dc!=='not_needed'?'Discogs：'+(messages[dc]||dc):''].filter(Boolean);
-    status.textContent=(result.resultCount||0)+'件のレコード盤（MusicBrainz '+(result.primaryResultCount||0)+'件 / Discogs '+(result.secondaryResultCount||0)+'件）'+(result.mergedDuplicateCount?' 重複'+result.mergedDuplicateCount+'件を統合。':'')+(result.truncated?' 検索範囲に上限があるため、ほかにも候補がある場合があります。':'')+(result.cached?'（保存済みの検索結果）':'')+(warnings.length?' '+warnings.join(' / '):'');
+    status.textContent=records.length+'件のレコード盤（MusicBrainz '+(result.primaryResultCount||0)+'件 / Discogs '+(result.secondaryResultCount||0)+'件）'+(result.mergedDuplicateCount?' 重複'+result.mergedDuplicateCount+'件を統合。':'')+(result.quickStopped?' 優先候補を確認しました。追加検索もできます。':result.truncated?' 検索範囲に上限があるため、ほかにも候補がある場合があります。':'')+(result.cached?'（保存済みの検索結果）':'')+(warnings.length?' '+warnings.join(' / '):'');
     if(result.discogsRetryAfterSeconds>0)status.textContent+=' Discogsの再試行は約'+Math.ceil(result.discogsRetryAfterSeconds/60)+'分後以降にできます。';
-    if(!result.resultCount&&warnings.length)document.getElementById('trackResults').textContent='すべての検索先を正常に確認できていません。レコード盤が存在しないとは限りません。';
+    if(!records.length&&warnings.length)document.getElementById('trackResults').textContent='すべての検索先を正常に確認できていません。レコード盤が存在しないとは限りません。';
+    if(!detailed&&(result.quickStopped||result.truncated)&&records.length){
+      const more=document.createElement('button');more.type='button';more.className='outline';more.style.width='100%';more.style.marginTop='12px';more.dataset.moreSearch='1';more.textContent='さらにレコード盤を探す';
+      more.onclick=()=>{if(document.getElementById('trackQuery').value.trim()===query&&document.getElementById('trackArtist').value.trim()===artist)searchTracks('full');};
+      document.getElementById('trackResults').append(more);
+    }
     if(dc&&dc!=='ok'&&dc!=='not_needed'){
       const link=document.createElement('a');
       link.className='smallbtn';
@@ -295,14 +309,18 @@ async function searchTracks(){
       document.getElementById('trackResults').append(link);
     }
   }catch(error){
+    if(sequence!==trackSearchSequence)return;
+    if(retain){status.textContent='追加検索に失敗しました。最初に確認した盤はそのまま表示しています。';return;}
     status.textContent=error.name==='TimeoutError'||error.name==='AbortError'
       ?'検索がタイムアウトしました。MusicBrainzの応答に時間がかかっています。少し待って再度お試しください。'
       :'検索できませんでした。通信状況または検索サーバーの状態を確認して、時間をおいて再度お試しください。';
   }finally{
-    button.disabled=false;
-    const hasResults=searchSucceeded && document.querySelectorAll('#trackResults .mbresult').length>0;
-    if(hasResults)renderTrackFavoriteAction(query,artist);
-    else document.getElementById('trackFavoriteAction').innerHTML='';
+    if(sequence===trackSearchSequence){
+      button.disabled=false;
+      const hasResults=(searchSucceeded||retain)&&document.querySelectorAll('#trackResults .mbresult').length>0;
+      if(hasResults)renderTrackFavoriteAction(query,artist);
+      else document.getElementById('trackFavoriteAction').innerHTML='';
+    }
   }
 }
 const localKanaHints={"artist":[["Soul For Real","ソウルフォーリアル","ソウルフォーリール"],["Radiohead","レディオヘッド","レディオヘッド"],["Sade","シャーデー","シャーデイ"],["The Beatles","ビートルズ","ザビートルズ"],["Michael Jackson","マイケルジャクソン"],["Stevie Wonder","スティーヴィーワンダー","スティービーワンダー"],["Marvin Gaye","マーヴィンゲイ","マービンゲイ"],["Earth, Wind & Fire","アースウィンドアンドファイアー","アースウインドアンドファイアー"],["Boyz II Men","ボーイズツーメン","ボーイズトゥメン"],["Mary J. Blige","メアリージェイブライジ"],["Aaliyah","アリーヤ"],["TLC","ティーエルシー"],["Usher","アッシャー"],["Beyoncé","ビヨンセ"],["Prince","プリンス"],["Whitney Houston","ホイットニーヒューストン"],["Janet Jackson","ジャネットジャクソン"]],"recording":[["Every Little Thing I Do","エヴリリトルシングアイドゥ","エブリリトルシングアイドゥ","エヴリーリトルシングアイドゥ","エブリーリトルシングアイドゥ"],["Creep","クリープ"],["Smooth Operator","スムースオペレーター","スムーズオペレーター"],["Billie Jean","ビリージーン"],["September","セプテンバー"],["Let It Be","レットイットビー"],["No Scrubs","ノースクラブス"]]};
@@ -390,8 +408,9 @@ function render(){renderTracks();renderList(document.getElementById('wantedList'
 function page(id){document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===id));document.querySelectorAll('.bottom button').forEach(b=>b.classList.toggle('sel',b.dataset.page===id));window.scrollTo({top:0,behavior:'smooth'})}
 document.querySelectorAll('.bottom button').forEach(b=>b.onclick=()=>page(b.dataset.page));
 document.getElementById('back').onclick=()=>page('homePage');document.getElementById('openScanner').onclick=()=>page('scannerPage');document.getElementById('favTop').onclick=()=>page('favoritesPage');
-document.getElementById('trackSearch').onclick=searchTracks;
+document.getElementById('trackSearch').onclick=()=>searchTracks('quick');
 document.getElementById('trackSearchClear').onclick=()=>{
+  trackSearchSequence++;lastTrackSearch=null;document.getElementById('trackSearch').disabled=false;
   ['trackArtist','trackQuery'].forEach(id=>{
     const input=document.getElementById(id);
     input.value='';
