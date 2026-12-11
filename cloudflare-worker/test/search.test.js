@@ -226,3 +226,33 @@ test("external Discogs master link is an unverified clue, not a vinyl match",asy
   const result=await (await q.requestMusicBrainz(task)).json();
   assert.equal(result.resultCount,0);assert.equal(result.albumHints[0].vinylEditionsListed,0);assert.ok(result.albumHints[0].discogsMasterUrl);
 });
+
+test("Discogs diagnostics expose only safe rate limit fields and do not send API requests",async()=>{
+  const q=mockQueue();q.env.DISCOGS_TOKEN="secret-not-for-output";
+  const original=globalThis.fetch;let calls=0;
+  try{
+    globalThis.fetch=async()=>{calls++;return new Response("private body",{status:429,headers:{"X-Discogs-Ratelimit":"60","X-Discogs-Ratelimit-Used":"60","X-Discogs-Ratelimit-Remaining":"0","Retry-After":"60","X-Private":"private header"}})};
+    await q.fetchDiscogs("database/search",{track:"private search"},Date.now()+10000);
+    const result=await (await q.fetch(new Request("https://queue.internal/diagnostics",{method:"POST"}))).json();
+    assert.equal(calls,1);assert.equal(result.lastResponse.httpStatus,429);
+    assert.equal(result.lastResponse.limit,60);assert.equal(result.lastResponse.used,60);assert.equal(result.lastResponse.remaining,0);
+    assert.equal(result.lastResponse.consecutive429,1);
+    const serialized=JSON.stringify(result);
+    for(const value of ["secret-not-for-output","private body","private header","private search"])assert.ok(!serialized.includes(value));
+  }finally{globalThis.fetch=original}
+});
+test("repeated Discogs 429 increases backoff without a probe during cooldown",async()=>{
+  const q=mockQueue();q.env.DISCOGS_TOKEN="mock";
+  const original=globalThis.fetch;let calls=0;
+  try{
+    globalThis.fetch=async()=>{calls++;return new Response("{}",{status:429})};
+    const first=await q.fetchDiscogs("database/search",{},Date.now()+10000);
+    assert.equal(first.retryAfterSeconds,60);
+    const held=await q.fetchDiscogs("database/search",{},Date.now()+10000);
+    assert.equal(held.status,429);assert.equal(calls,1);
+    await q.ctx.storage.put("discogsCooldownUntil",0);
+    await q.ctx.storage.put("discogsLastRequestAt",0);
+    const second=await q.fetchDiscogs("database/search",{},Date.now()+10000);
+    assert.equal(second.retryAfterSeconds,120);assert.equal(calls,2);
+  }finally{globalThis.fetch=original}
+});

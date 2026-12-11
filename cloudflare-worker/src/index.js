@@ -4,7 +4,7 @@ const USER_AGENT = "VINYL-LIBRARY/0.1.0 (https://github.com/da20041110-del/vinyl
 const MIN_INTERVAL_MS = 1100;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 200;
-const SEARCH_REVISION = "edition-links-v28";
+const SEARCH_REVISION = "discogs-diagnostics-v29";
 const VINYL_FORMAT_QUERY = '(format:vinyl OR format:"7 vinyl" OR format:"10 vinyl" OR format:"12 vinyl" OR format:"8 vinyl" OR format:"9 vinyl" OR format:"11 vinyl")';
 const TRACK_BUDGET_MS = 42000;
 const QUICK_MB_BROWSES = 2;
@@ -330,7 +330,8 @@ export class MusicBrainzQueue {
   async fetch(request) {
     if (request.method === "POST" && new URL(request.url).pathname === "/diagnostics") {
       const cooldown = Number(await this.ctx.storage.get("discogsCooldownUntil") || 0);
-      return jsonResponse({ discogsSecretConfigured: Boolean(this.env.DISCOGS_TOKEN), service: "search-queue", discogsRetryAfterSeconds: Math.max(0, Math.ceil((cooldown - Date.now()) / 1000)) });
+      const lastResponse = await this.ctx.storage.get("discogsLastResponse") || null;
+      return jsonResponse({ discogsSecretConfigured: Boolean(this.env.DISCOGS_TOKEN), service: "search-queue", discogsRetryAfterSeconds: Math.max(0, Math.ceil((cooldown - Date.now()) / 1000)), lastResponse });
     }
     if (request.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
     let payload;
@@ -421,14 +422,34 @@ export class MusicBrainzQueue {
         headers: { accept: "application/json", "user-agent": DISCOGS_USER_AGENT, authorization: `Discogs token=${this.env.DISCOGS_TOKEN}` },
         signal: AbortSignal.timeout(Math.max(1, Math.min(6000, deadline - Date.now()))),
       });
-      const rawRemaining = response.headers.get("X-Discogs-Ratelimit-Remaining");
-      const remaining = rawRemaining === null ? null : Number(rawRemaining);
+      // Record only allowlisted numeric rate-limit information. No URL, query,
+      // token, raw headers, response body, user identity or IP is retained.
+      const numericHeader = name => {
+        const value = response.headers.get(name);
+        return value !== null && /^\d+$/.test(value.trim()) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
+      };
+      const remaining = numericHeader("X-Discogs-Ratelimit-Remaining");
+      const previous = await this.ctx.storage.get("discogsLastResponse") || {};
+      const observed = {
+        observedAt: new Date().toISOString(),
+        httpStatus: response.status,
+        limit: numericHeader("X-Discogs-Ratelimit"),
+        used: numericHeader("X-Discogs-Ratelimit-Used"),
+        remaining,
+        consecutive429: response.status === 429 ? Math.min(1000,(Number(previous.consecutive429)||0)+1) : 0,
+        retryAfterSeconds: null
+      };
       if (response.status === 429 || (remaining !== null && Number.isFinite(remaining) && remaining <= 0)) {
         const raw = response.headers.get("Retry-After");
         const seconds = raw !== null && /^\d+$/.test(raw.trim()) ? Number(raw) : raw ? Math.ceil((Date.parse(raw) - Date.now()) / 1000) : 60;
-        const pause = Number.isFinite(seconds) ? Math.max(60, seconds) : 60;
+        const backoff = response.status === 429 ? Math.min(900,60 * 2 ** Math.min(4,observed.consecutive429-1)) : 60;
+        const pause = Number.isFinite(seconds) ? Math.max(backoff, seconds) : backoff;
+        observed.retryAfterSeconds = pause;
         await this.ctx.storage.put("discogsCooldownUntil", Date.now() + pause * 1000);
+        await this.ctx.storage.put("discogsLastResponse", observed);
         if (response.status === 429) return { error: true, status: 429, retryAfterSeconds: pause };
+      } else {
+        await this.ctx.storage.put("discogsLastResponse", observed);
       }
       if (!response.ok) return { error: true, status: response.status };
       return { data: await response.json() };
