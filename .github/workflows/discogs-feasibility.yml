@@ -1,0 +1,16 @@
+name: Discogs dump feasibility (bounded)
+on:
+  push:
+    branches: ['experiment/discogs-dump-index']
+    paths: ['experiments/discogs/**','.github/workflows/discogs-feasibility.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Synthetic fixture and bounded official sample
+        run: python3 experiments/discogs/measure.py --live
