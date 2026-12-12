@@ -1,0 +1,15 @@
+name: Paged browse index experiment
+on:
+  push:
+    branches: ['experiment/browse-index']
+    paths: ['experiments/browse/**','.github/workflows/browse-index-experiment.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 experiments/browse/build_index.py
