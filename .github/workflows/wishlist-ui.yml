@@ -1,0 +1,18 @@
+name: Wishlist UI regression
+on:
+  push:
+    branches: ['experiment/wishlist-ui-production','main']
+    paths: ['index.html','sw.js','tests/wishlist-ui.test.mjs','.github/workflows/wishlist-ui.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/wishlist-ui.test.mjs
