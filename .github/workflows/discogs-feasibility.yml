@@ -12,5 +12,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Verify monthly snapshot delta with synthetic data only
+      - name: Verify monthly snapshot delta
         run: python3 experiments/discogs/monthly_diff.py
+      - name: Verify checksum and complete gzip XML import with synthetic fixtures
+        run: python3 experiments/discogs/verified_import.py
