@@ -256,3 +256,29 @@ test("repeated Discogs 429 increases backoff without a probe during cooldown",as
     assert.equal(second.retryAfterSeconds,120);assert.equal(calls,2);
   }finally{globalThis.fetch=original}
 });
+
+test('artist song list queries only MusicBrainz and validates the artist parameter',async()=>{
+ let sent=null;
+ const env={MUSICBRAINZ_QUEUE:{idFromName:n=>{assert.equal(n,'musicbrainz-global-queue');return n;},get:()=>({fetch:async(url,init)=>{sent=JSON.parse(init.body);return response({tracks:[]});}})}};
+ assert.equal((await worker.fetch(new Request('https://example.test/api/artist-tracks'),env)).status,400);
+ assert.equal(sent,null);
+ assert.equal((await worker.fetch(new Request('https://example.test/api/artist-tracks?artist=Radiohead'),env)).status,200);
+ assert.equal(sent.searchMode,'artist-tracks');
+ assert.equal(sent.params.query,'artistname:"Radiohead"');
+});
+test('artist song list returns only exact credits, deduplicates tracks and caches separately',async()=>{
+ const q=mockQueue();
+ let upstreamCalls=0;
+ q.fetchMusicBrainz=async()=>{upstreamCalls++;return {data:{recordings:[
+  {title:'Creep','artist-credit':[{name:'Radiohead'}]},
+  {title:'creep','artist-credit':[{name:'Radiohead'}]},
+  {title:'Creep','artist-credit':[{name:'Scala & Kolacny Brothers'}]},
+  {title:'Fake Plastic Trees','artist-credit':[{artist:{name:'Radiohead'}}]},
+  {title:'Unknown'},{title:'Wrong','artist-credit':[{name:'Radiohead Tribute'}]}
+ ]}};};
+ const payload={searchMode:'artist-tracks',path:'recording/',searchArtist:'Radiohead',params:{}};
+ const data=await (await q.requestMusicBrainz(payload)).json();
+ assert.deepEqual(data.tracks,[{title:'Creep',artist:'Radiohead'},{title:'Fake Plastic Trees',artist:'Radiohead'}]);
+ assert.equal((await (await q.requestMusicBrainz(payload)).json()).cached,true);
+ assert.equal(upstreamCalls,1);
+});

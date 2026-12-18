@@ -16,7 +16,7 @@ function browseRows(rows,filters={}){
   if(dedup.has(key)&&!dedup.get(key).sample)continue;
   const nameHead=bucketOf(name), readingHead=bucketOf(phonetic);
   const buckets=phonetic&&readingHead!=='その他'?[nameHead==='その他'?readingHead:nameHead,readingHead]:[nameHead];
-  dedup.set(key,{title,artist,name,phonetic,sample:raw.sample===true,bucket:buckets[0],buckets});
+  dedup.set(key,{title,artist,name,phonetic,sample:raw.sample===true,online:raw.online===true,bucket:buckets[0],buckets});
  }
  const matched=[...dedup.values()].filter(r=>(!filters.bucket||filters.bucket==='all'||r.buckets.includes(filters.bucket))&&(!query||[r.name,r.phonetic,r.artist].some(x=>kana(x).includes(query))));
  matched.sort((a,b)=>(a.phonetic||a.name).localeCompare(b.phonetic||b.name,'ja',{numeric:true})||a.artist.localeCompare(b.artist,'ja'));
@@ -80,5 +80,10 @@ function touchConfirmed(history,album){
  const next=[{...album,pinned:old?.pinned===true},...rows];
  return [...next.filter(x=>x.pinned).slice(0,30),...next.filter(x=>!x.pinned).slice(0,5)];
 }
-root.VinylDiscovery={norm,kana,stableKey,bucketOf,browseRows,listenLinks,verifiedTracks,verifiedWanted,touchConfirmed};
+const creditKey=value=>String(value||'').normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
+function sameArtist(credit,artist){const expected=creditKey(artist);return Boolean(expected&&creditKey(credit)===expected);}
+function scopedArtistTracks(rows,artist){
+ return (Array.isArray(rows)?rows:[]).filter(row=>row?.title&&sameArtist(row.artist,artist)).slice(0,50).map(row=>({title:row.title,artist,online:true}));
+}
+root.VinylDiscovery={sameArtist,scopedArtistTracks,norm,kana,stableKey,bucketOf,browseRows,listenLinks,verifiedTracks,verifiedWanted,touchConfirmed};
 })(typeof globalThis==='object'?globalThis:this);

@@ -62,10 +62,10 @@ main{padding:17px 15px}.eyebrow{font-size:10px;letter-spacing:.18em;color:var(--
 <p class="note">※この段階は文字認識による検索補助です。画像そのものをAIで照合してジャケットを自動特定する機能は、別途検証・追加します。文字が読めない場合は手入力で検索できます。</p>
 </section>
 </main><nav class="bottom"><button data-page="homePage" class="sel"><strong>⌂</strong>ホーム</button><button data-page="searchPage"><strong>⌕</strong>曲を探す</button><button data-page="favoritesPage"><strong>♡</strong>お気に入り</button><button data-page="collectionPage"><strong>◉</strong>コレクション</button></nav></div>
-<dialog class="disc-dialog" id="browseDialog" aria-labelledby="browseTitle"><div class="disc-head"><h2 id="browseTitle">候補から探す</h2><button class="smallbtn" id="closeBrowse" type="button">閉じる</button></div><p class="note">この端末に保存した曲と、読み方の見本から選べます。全件の一覧ではありません。</p><p id="browseArtistFilter" class="muted"></p><div class="disc-controls"><select class="field" id="browseBucket" aria-label="頭文字"></select><input class="field" id="browseQuery" placeholder="一部の名前で絞り込む" aria-label="候補の絞り込み" maxlength="100"></div><p id="browseStatus" class="muted" role="status"></p><div id="browseResults" class="disc-results"></div><button class="smallbtn" id="discMore" type="button" hidden>次の50件</button></dialog>
+<dialog class="disc-dialog" id="browseDialog" aria-labelledby="browseTitle"><div class="disc-head"><h2 id="browseTitle">候補から探す</h2><button class="smallbtn" id="closeBrowse" type="button">閉じる</button></div><p class="note" id="browseSourceNote">この端末に保存した曲と、読み方の見本から選べます。全件の一覧ではありません。</p><p id="browseArtistFilter" class="muted"></p><div class="disc-controls"><select class="field" id="browseBucket" aria-label="頭文字"></select><input class="field" id="browseQuery" placeholder="一部の名前で絞り込む" aria-label="候補の絞り込み" maxlength="100"></div><p id="browseStatus" class="muted" role="status"></p><div id="browseResults" class="disc-results"></div><button class="smallbtn" id="discMore" type="button" hidden>次の50件</button></dialog>
 <dialog class="disc-dialog" id="discFound" aria-labelledby="discFoundTitle"><div class="disc-head"><h2 id="discFoundTitle">出会えたね！</h2><button class="smallbtn" id="closeDiscFound" type="button">閉じる</button></div><p id="discFoundAlbum"></p><p>欲しいリストに入れた曲を、このレコード盤で確認できました。</p><ul id="discFoundTracks"></ul></dialog>
 <dialog class="disc-dialog disc-player" id="applePlayer" aria-labelledby="applePlayerTitle"><div class="disc-head"><h2 id="applePlayerTitle">Apple Musicで試聴</h2><button class="smallbtn" id="closeApplePlayer" type="button">閉じる</button></div><div id="applePlayerMount"></div><p class="note">プレイヤーの再生マークを押してください。Apple Music公式プレイヤー（米国カタログ）です。試聴の可否は地域・契約・端末により異なります。</p><a class="smallbtn" id="applePlayerExternal" target="_blank" rel="noopener noreferrer">Apple Musicで曲を開く</a></dialog>
-<script src="./discovery.js?v=2"></script>
+<script src="./discovery.js?v=3"></script>
 <script>
 const songs=["Smooth Operator","Your Love Is King","Hang On to Your Love","Frankie's First Affair","When Am I Going to Make a Living","Cherry Pie","Sally","I Will Be Your Friend","Why Can't We Live Together"];
 const MUSICBRAINZ_API='https://vinyl-library-api.d-a20041110.workers.dev';
@@ -122,10 +122,11 @@ function notifyWanted(release,releaseId){
  $('discFound').showModal();
 }
 $('closeDiscFound').onclick=()=>$('discFound').close();
+let artistBrowseController=null, onlineTracks=[], onlineTrackStatus='';
 function candidateData(){
  const own=[...data.wanted,...data.favorites].filter(x=>x?.artist&&x?.title), readings=new Map(localKanaHints.artist.map(([n,r])=>[discovery.norm(n),r]));
  const trackReadings=new Map(localKanaHints.recording.map(([n,r])=>[discovery.norm(n),r]));
- const base=own.map(x=>({...x,artistReading:readings.get(discovery.norm(x.artist)),reading:trackReadings.get(discovery.norm(x.title))}));
+ const base=[...own,...onlineTracks].map(x=>({...x,artistReading:readings.get(discovery.norm(x.artist)),reading:trackReadings.get(discovery.norm(x.title))}));
  base.push(...songs.map(title=>({artist:'Sade',title,artistReading:'シャーデー',reading:trackReadings.get(discovery.norm(title)),sample:true})));
  if(browseKind==='artist')base.push(...localKanaHints.artist.map(([artist,artistReading])=>({artist,artistReading,sample:true})));
  return base;
@@ -139,23 +140,56 @@ function drawBrowse(append=false){
  for(const item of result.rows){
   const b=document.createElement('button');b.type='button';b.className='disc-option';b.textContent=item.name;
   const hint=document.createElement('small');
-  hint.textContent=(browseKind==='track'?item.artist+' · ':'')+(item.sample?'見本・読み方辞書':'この端末に保存済み');b.append(hint);
+  hint.textContent=(browseKind==='track'?item.artist+' · ':'')+(item.sample?'見本・読み方辞書':item.online?'MusicBrainz':'この端末に保存済み');b.append(hint);
   b.onclick=()=>{
-   if(browseKind==='artist'){$('trackArtist').value=item.artist;$('trackQuery').value='';}
+   if(browseKind==='artist'){
+    $('trackArtist').value=item.artist;$('trackQuery').value='';
+    $('trackQuery').dispatchEvent(new Event('input'));
+    $('artistSuggestions').replaceChildren();
+    $('trackSearchStatus').textContent='選んだアーティストの曲名を選んでください。';
+    showBrowse('track');return;
+   }
    else{$('trackArtist').value=item.artist;$('trackQuery').value=item.title;}
    $('artistSuggestions').replaceChildren();$('trackSuggestions').replaceChildren();
    $('trackSearchStatus').textContent='候補を入力しました。「検索」でレコード盤を確認できます。';
    $('browseDialog').close();
   };list.append(b);
  }
- $('browseStatus').textContent=result.total?list.childElementCount+' / '+result.total+'件':'この一覧に候補がありません。名前を入力して検索することもできます。';
+ $('browseStatus').textContent=[result.total?list.childElementCount+' / '+result.total+'件'
+   :selected?(artistBrowseController||onlineTrackStatus.startsWith('オンラインの曲を取得中')?'':'この一覧に曲がありません。曲名を直接入力して検索できます。'):'この一覧に候補がありません。名前を入力して検索することもできます。',onlineTrackStatus].filter(Boolean).join(' ');
  $('discMore').hidden=result.nextOffset===null;browseOffset=result.nextOffset??0;
 }
 function showBrowse(kind){
  if(typeof $('browseDialog').showModal!=='function'){alert('一覧を開けません。検索欄に直接入力してください。');return;}
  browseKind=kind;$('browseTitle').textContent=(kind==='artist'?'アーティスト':'曲')+'を候補から探す';
- $('browseBucket').value='all';$('browseQuery').value='';drawBrowse();$('browseDialog').showModal();
+ artistBrowseController?.abort();artistBrowseController=null;onlineTracks=[];onlineTrackStatus='';
+ const artist=kind==='track'?$('trackArtist').value.trim():'';
+ $('browseSourceNote').textContent=artist?'このアーティストの保存済み・見本の曲と、MusicBrainzから取得した曲を表示します。全曲ではありません。':'この端末に保存した曲と、読み方の見本から選べます。全件の一覧ではありません。';
+ $('browseBucket').value='all';$('browseQuery').value='';
+ if(artist)onlineTrackStatus='オンラインの曲を取得中…';
+ drawBrowse();
+ if(!$('browseDialog').open)$('browseDialog').showModal();else $('closeBrowse').focus();
+ if(artist)loadArtistTracks(artist);
 }
+async function loadArtistTracks(artist){
+ const controller=new AbortController();artistBrowseController=controller;
+ const timeout=setTimeout(()=>controller.abort(),12000);
+ try{
+  const response=await fetch(MUSICBRAINZ_API+'/api/artist-tracks?'+new URLSearchParams({artist}),{headers:{Accept:'application/json'},signal:controller.signal});
+  if(!response.ok)throw Error('Artist tracks unavailable');
+  const data=await response.json();
+  if(artistBrowseController!==controller||!$('browseDialog').open)return;
+  onlineTracks=discovery.scopedArtistTracks(data.tracks,artist);
+  onlineTrackStatus=onlineTracks.length?'':'オンラインの曲は見つかりませんでした。';
+ }catch{
+  if(artistBrowseController!==controller||!$('browseDialog').open)return;
+  onlineTrackStatus='オンラインの曲を取得できませんでした。';
+ }finally{
+  clearTimeout(timeout);
+  if(artistBrowseController===controller&&$('browseDialog').open){artistBrowseController=null;drawBrowse();}
+ }
+}
+$('browseDialog').addEventListener('close',()=>{artistBrowseController?.abort();artistBrowseController=null;});
 for(const x of ['all',...'ABCDEFGHIJKLMNOPQRSTUVWXYZ',...'あかさたなはまやらわ','数字','その他']){
  const o=document.createElement('option');o.value=x;o.textContent=x==='all'?'すべての頭文字':x;$('browseBucket').append(o);
 }
@@ -455,10 +489,11 @@ function attachSuggestions(inputId,type,listId){
     if(query.normalize('NFKC').length<2)return;
     const seq=sequence;
     const key=suggestionKey(query);
-    const matches=(localKanaHints[type]||[]).filter(([name,...aliases])=>[name,...aliases].some(a=>suggestionKey(a).startsWith(key))).map(([name])=>({name,local:true}));
+    const scopedArtist=type==='recording'?$('trackArtist').value.trim():'';
+    const matches=(scopedArtist?[]:localKanaHints[type]||[]).filter(([name,...aliases])=>[name,...aliases].some(a=>suggestionKey(a).startsWith(key))).map(([name])=>({name,local:true}));
     const shown=new Set();
     function renderItem(item){
-      if(!item.name)return;
+      if(!item.name || scopedArtist&&!discovery.sameArtist(item.artist,scopedArtist))return;
       const id=suggestionKey(item.name);
       if(!id||shown.has(id)||shown.size>=8)return;
       shown.add(id);
@@ -474,8 +509,9 @@ function attachSuggestions(inputId,type,listId){
         input.value=item.name;selectedValue=item.name;stopSuggestions();
         if(type==='artist'){
           const track=document.getElementById('trackQuery');
-          if(track.value.trim())track.dispatchEvent(new Event('input',{bubbles:true}));
-          track.focus();
+          track.value='';
+          track.dispatchEvent(new Event('input',{bubbles:true}));
+          showBrowse('track');
         }else{
           const artist=document.getElementById('trackArtist');
           if(!artist.value.trim()&&item.artist)artist.value=item.artist;
@@ -493,13 +529,12 @@ function attachSuggestions(inputId,type,listId){
       try{
         const params=new URLSearchParams({type,query});
         if(type==='recording'){
-          const artist=document.getElementById('trackArtist').value.trim();
-          if(artist)params.set('artist',artist);
+          if(scopedArtist)params.set('artist',scopedArtist);
         }
         const response=await fetch(MUSICBRAINZ_API+'/api/suggest?'+params.toString(),{headers:{'Accept':'application/json'},cache:'no-store',signal:localController.signal});
         if(!response.ok)throw Error('HTTP '+response.status);
         const result=await response.json();
-        if(seq!==sequence||input.value.trim()!==query||composing)return;
+        if(seq!==sequence||input.value.trim()!==query||composing||type==='recording'&&$('trackArtist').value.trim()!==scopedArtist)return;
         feedback.remove();
         (result.suggestions||[]).forEach(renderItem);
         if(!shown.size){feedback.textContent='候補が見つかりませんでした。別の読み方や英語でも試せます。';list.append(feedback);}
@@ -509,6 +544,7 @@ function attachSuggestions(inputId,type,listId){
       }finally{clearTimeout(timeout);if(controller===localController)controller=null}
     },450);
   }
+  if(type==='recording')$('trackArtist').addEventListener('input',()=>{selectedValue='';stopSuggestions();});
   input.addEventListener('compositionstart',()=>{composing=true;stopSuggestions()});
   input.addEventListener('compositionend',()=>{composing=false;schedule()});
   input.addEventListener('input',e=>{if(!e.isComposing)schedule()});
