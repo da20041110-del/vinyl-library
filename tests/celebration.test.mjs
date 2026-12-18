@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
+test('celebration keeps the verified vinyl gate, renders the credited track, and returns to the same result',()=>{
+ const html=read('../index.html');
+ const s=html.slice(html.indexOf('function notifyWanted('),html.indexOf('let artistBrowseController'));
+ const elements=new Map();
+ const $=id=>{if(!elements.has(id))elements.set(id,{children:[],append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x},classList:{contains:()=>true},removeAttribute(key){delete this[key]},showModal(){this.open=true},close(){this.open=false}});return elements.get(id);};
+ const ctx=vm.createContext({$,document:{createElement:$},seenFound:new Set(),data:{wanted:[{title:'Creep',artist:'Radiohead'}]},URLSearchParams});
+ vm.runInContext(read('../discovery.js'),ctx);ctx.discovery=ctx.VinylDiscovery;vm.runInContext(s,ctx);
+ const id='11111111-1111-4111-8111-111111111111',recording={title:'Creep','artist-credit':[{name:'Radiohead'}]};
+ const media=(format)=>[{format,tracks:[{title:'Creep',recording}]}];
+ const target={isConnected:true,closest(){return this},focus(){this.focused=true},scrollIntoView(){this.scrolled=true}};
+ ctx.notifyWanted({id,title:'Demo',media:media('CD')},id,target);
+ assert.equal($('discFound').open,undefined);
+ ctx.notifyWanted({id,title:'Demo',media:media('Vinyl'),'cover-art-archive':{front:true}},id,target);
+ assert.equal($('discFound').open,true);assert.equal($('discFoundAlbum').textContent,'Demo');
+ assert.deepEqual($('discFoundTracks').children[0].children.map(el=>el.textContent),['Creep','Radiohead']);
+ assert.equal($('discFoundCover').src,'https://coverartarchive.org/release/'+id+'/front-250');
+ $('discFoundCover').onerror();assert.equal($('discFoundCover').hidden,true);
+ $('showFoundDetails').onclick();assert.equal($('discFound').open,false);assert.ok(target.focused&&target.scrolled);
+ ctx.notifyWanted({id,title:'Demo',media:media('Vinyl')},id,target);assert.equal($('discFound').open,false);
+});
