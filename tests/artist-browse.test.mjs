@@ -14,13 +14,15 @@ test('selecting an artist opens their track picker and ignores a late response f
   addEventListener(type,fn){this.events[type]=fn;}
   dispatchEvent(){}
   focus(){}
+  setAttribute(){}
   showModal(){this.open=true;}
   close(){this.open=false;this.events.close?.();}
  }
  const elements=new Map();
  const $=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
- const checks=[];
+ const checks=[];let openedVersion;
  const ctx=vm.createContext({$,document:{createElement:()=>new Element()},URLSearchParams,AbortController,Event,setTimeout,clearTimeout,
+  showVariants:(artist,title,versions)=>{openedVersion={artist,title,versions};$('variantDialog').open=true;},
   browseKind:'artist',browseOffset:0,songs:['Smooth Operator'],
   data:{favorites:[{artist:'TLC',title:'No Scrubs'}],wanted:[]},localKanaHints:{artist:[['Radiohead','レディオヘッド'],['Sade','シャーデー']],recording:[]},MUSICBRAINZ_API:'https://example.test',
   fetch:(url)=>new Promise(resolve=>checks.push({url,resolve}))
@@ -43,5 +45,21 @@ test('selecting an artist opens their track picker and ignores a late response f
  $('browseResults').children.find(b=>b.textContent==='Your Love Is King').onclick();
  assert.equal($('trackArtist').value,'Sade');
  assert.equal($('trackQuery').value,'Your Love Is King');
+ assert.equal($('browseDialog').open,false);
+ $('browseArtists').onclick();
+ $('browseResults').children.find(b=>b.textContent==='Radiohead').onclick();
+ checks[2].resolve({ok:true,json:async()=>({tracks:[{artist:'Radiohead',title:'Creep'}]})});
+ await new Promise(setImmediate);
+ const [[original,versions]]=$('browseResults').children.map(row=>row.children);
+ assert.equal(original.textContent,'Creep');
+ assert.equal(versions.textContent,'Remix・カバー（1）');
+ versions.onclick();
+ assert.equal($('browseDialog').open,true);
+ assert.equal($('trackQuery').value,'');
+ assert.equal(openedVersion.title,'Creep');
+ assert.match(openedVersion.versions[0].performer,/Haley Reinhart/);
+ $('variantDialog').close();
+ original.onclick();
+ assert.equal($('trackQuery').value,'Creep');
  assert.equal($('browseDialog').open,false);
 });

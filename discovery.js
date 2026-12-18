@@ -9,16 +9,22 @@ function browseRows(rows,filters={}){
  const limit=50,offset=Math.max(0,Math.trunc(Number(filters.offset)||0));
  const input=Array.isArray(rows)?rows:[],tracks=filters.kind!=='artist',query=kana(filters.query);
  const chosen=norm(filters.artist),dedup=new Map();
+ const group=tracks&&filters.groupAlternates===true;
+ const scopedKeys=group?new Set(input.filter(row=>row&&row.title&&row.artist&&(!chosen||chosen===norm(row.artist))).map(row=>stableKey(row.title,row.artist))):null;
+ const groupedKeys=new Set();
+ if(scopedKeys)for(const [original,versions] of alternates){
+  if(scopedKeys.has(original))for(const [,performer,name] of versions)groupedKeys.add(stableKey(name,performer));
+ }
  for(const raw of input){
   const title=String(raw.title||'').trim(),artist=String(raw.artist||'').trim(),artistReading=String(raw.artistReading||'').trim(),reading=String(raw.reading||'').trim();
   if(!artist||tracks&&!title||tracks&&chosen&&chosen!==norm(artist))continue;
   const key=tracks?stableKey(title,artist):norm(artist),name=tracks?title:artist,phonetic=tracks?reading:artistReading;
-  if(dedup.has(key)&&!dedup.get(key).sample)continue;
+  if(groupedKeys.has(key)||dedup.has(key)&&!dedup.get(key).sample)continue;
   const nameHead=bucketOf(name), readingHead=bucketOf(phonetic);
   const buckets=phonetic&&readingHead!=='その他'?[nameHead==='その他'?readingHead:nameHead,readingHead]:[nameHead];
-  dedup.set(key,{title,artist,name,phonetic,sample:raw.sample===true,online:raw.online===true,bucket:buckets[0],buckets});
+  dedup.set(key,{title,artist,name,phonetic,sample:raw.sample===true,online:raw.online===true,bucket:buckets[0],buckets,alternateTerms:group?(alternates.get(key)||[]).map(([,performer,name])=>name+' '+performer):[]});
  }
- const matched=[...dedup.values()].filter(r=>(!filters.bucket||filters.bucket==='all'||r.buckets.includes(filters.bucket))&&(!query||[r.name,r.phonetic,r.artist].some(x=>kana(x).includes(query))));
+ const matched=[...dedup.values()].filter(r=>(!filters.bucket||filters.bucket==='all'||r.buckets.includes(filters.bucket))&&(!query||[r.name,r.phonetic,r.artist,...r.alternateTerms].some(x=>kana(x).includes(query))));
  matched.sort((a,b)=>(a.phonetic||a.name).localeCompare(b.phonetic||b.name,'ja',{numeric:true})||a.artist.localeCompare(b.artist,'ja'));
  return {rows:matched.slice(offset,offset+limit),total:matched.length,nextOffset:offset+limit<matched.length?offset+limit:null};
 }
