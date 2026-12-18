@@ -62,3 +62,15 @@ test('confirmed record history keeps five unpinned, pinned tracked separately, r
  h=d.touchConfirmed(h,{id:'1',title:'Album 1',at:100});
  assert.equal(h[0].pinned,true);assert.equal(h.filter(x=>x.id==='1').length,1);
 });
+
+test('scoped online candidates reject a different artist, a cover, and missing credit',()=>{
+ const online=d.scopedArtistTracks([
+  {title:'Creep',artist:' RADIOHEAD '},{title:'Creep',artist:'Scala & Kolacny Brothers'},
+  {title:'Fake Plastic Trees',artist:'Radiohead'},{title:'Unknown'},
+  {title:'Different artist',artist:'Radiohead Tribute'}
+ ],'Radiohead');
+ const result=d.browseRows([{title:'No Scrubs',artist:'TLC'},...online],{kind:'track',artist:'Radiohead'});
+ assert.deepEqual(plain(result.rows.map(x=>[x.name,x.artist,x.online])),[['Creep','Radiohead',true],['Fake Plastic Trees','Radiohead',true]]);
+ assert.equal(d.sameArtist('TLC','Radiohead'),false);
+ assert.equal(d.sameArtist('あ','か'),false);
+});

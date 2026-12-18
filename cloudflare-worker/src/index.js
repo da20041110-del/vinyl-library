@@ -245,6 +245,13 @@ export default {
         suggestQuery: query,
         params: { query: buildSuggestionQuery(type, query, artist), fmt: "json", limit: "25" },
       };
+    } else if (url.pathname === "/api/artist-tracks") {
+      const artist = (url.searchParams.get("artist") || "").normalize("NFKC").trim();
+      if (!artist || artist.length > 120 || !/[\p{L}\p{N}]/u.test(artist)) {
+        return jsonResponse({ error: "アーティスト名を確認してください。" }, 400, headers);
+      }
+      task = { path: "recording/", searchMode: "artist-tracks", searchArtist: artist, deadline: Date.now() + 9000,
+        params: { query: `artistname:"${escapeLucenePhrase(artist)}"`, fmt: "json", limit: "100" } };
     } else if (url.pathname === "/api/track-search") {
       const query = (url.searchParams.get("query") || "").trim();
       const artist = (url.searchParams.get("artist") || "").trim();
@@ -356,7 +363,8 @@ export class MusicBrainzQueue {
       return jsonResponse({ error: "Invalid MusicBrainz resource." }, 400);
     }
     const task = this.queue.then(async () => {
-      this.deadline = payload.searchMode === "track-vinyl" ? Number(payload.deadline) || Date.now() + TRACK_BUDGET_MS : Infinity;
+      this.deadline = payload.searchMode === "artist-tracks" ? Number(payload.deadline) || Date.now() + 9000
+        : payload.searchMode === "track-vinyl" ? Number(payload.deadline) || Date.now() + TRACK_BUDGET_MS : Infinity;
       try { return await this.requestMusicBrainz(payload); } finally { this.deadline = Infinity; }
     });
     this.queue = task.catch(() => undefined);
@@ -521,6 +529,7 @@ export class MusicBrainzQueue {
     const params = new URLSearchParams(payload.params || {});
     const cacheIdentity = isArtistFirst
       ? `search:${String(payload.searchQuery || "").toLocaleLowerCase().trim()}`
+      : payload.searchMode === "artist-tracks" ? `artist-tracks:${payload.searchArtist}`
       : `${resource}?${params.toString()}`;
     const cacheKey = `cache:v28:${payload.searchMode === "track-vinyl" ? `track:${JSON.stringify([String(payload.searchQuery || "").toLocaleLowerCase().trim(), String(payload.searchArtist || "").toLocaleLowerCase().trim(), Boolean(payload.quick)])}` : cacheIdentity}`;
     const cached = await this.ctx.storage.get(cacheKey);
@@ -563,6 +572,21 @@ export class MusicBrainzQueue {
         searchType,
         matchedArtist,
       };
+    } else if (payload.searchMode === "artist-tracks" && resource === "recording/") {
+      const response = await this.fetchMusicBrainz(resource, params);
+      if (response.error) return response.error;
+      const creditKey = value => String(value || "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
+      const artist = creditKey(payload.searchArtist);
+      const seen = new Set();
+      const tracks = [];
+      for (const item of (Array.isArray(response.data.recordings) ? response.data.recordings : [])) {
+        const title = String(item.title || "").trim(), id = creditKey(title);
+        if (!artist || creditKey(artistName(item)) !== artist || !id || seen.has(id)) continue;
+        seen.add(id);
+        tracks.push({ title, artist: payload.searchArtist });
+        if (tracks.length >= 50) break;
+      }
+      result = { tracks };
     } else if (["artist", "recording"].includes(payload.suggestMode)) {
       const response = await this.fetchMusicBrainz(resource, params);
       if (response.error) return response.error;

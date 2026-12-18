@@ -2,10 +2,10 @@ name: Wishlist UI regression
 on:
   push:
     branches: ['experiment/wishlist-ui-production','main']
-    paths: ['index.html','sw.js','discovery.js','tests/**','.github/workflows/wishlist-ui.yml']
+    paths: ['index.html','sw.js','discovery.js','tests/**','cloudflare-worker/src/**','cloudflare-worker/test/search.test.js','.github/workflows/wishlist-ui.yml']
   pull_request:
     branches: ['main']
-    paths: ['index.html','sw.js','discovery.js','tests/**','.github/workflows/wishlist-ui.yml']
+    paths: ['index.html','sw.js','discovery.js','tests/**','cloudflare-worker/src/**','cloudflare-worker/test/search.test.js','.github/workflows/wishlist-ui.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,3 +19,4 @@ jobs:
         with:
           node-version: '22'
       - run: node --test tests/*.test.mjs
+      - run: npm test --prefix cloudflare-worker
