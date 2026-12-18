@@ -20,6 +20,7 @@ main{padding:17px 15px}.eyebrow{font-size:10px;letter-spacing:.18em;color:var(--
 .home-tracks .track-toggle-label{display:inline-flex;align-items:center;min-height:34px;font-weight:normal;color:#f0d18e}
 .home-tracks .track-toggle-label>span{color:inherit}
 .home-tracks[open] .track-toggle-show,.home-tracks:not([open]) .track-toggle-hide{display:none}
+.disc-variant-control{flex:1 0 100%}.disc-variant-row{border-top:1px solid #38382f;padding:12px 0 4px}.disc-variant-row p{margin:3px 0 7px;overflow-wrap:anywhere}
 </style><script defer src="./acc-visit.js?v=3" data-app="vinyl" data-root="/vinyl-library/"></script>
 </head>
 <body><div class="app">
@@ -64,8 +65,9 @@ main{padding:17px 15px}.eyebrow{font-size:10px;letter-spacing:.18em;color:var(--
 </main><nav class="bottom"><button data-page="homePage" class="sel"><strong>⌂</strong>ホーム</button><button data-page="searchPage"><strong>⌕</strong>曲を探す</button><button data-page="favoritesPage"><strong>♡</strong>お気に入り</button><button data-page="collectionPage"><strong>◉</strong>コレクション</button></nav></div>
 <dialog class="disc-dialog" id="browseDialog" aria-labelledby="browseTitle"><div class="disc-head"><h2 id="browseTitle">候補から探す</h2><button class="smallbtn" id="closeBrowse" type="button">閉じる</button></div><p class="note" id="browseSourceNote">この端末に保存した曲と、読み方の見本から選べます。全件の一覧ではありません。</p><p id="browseArtistFilter" class="muted"></p><div class="disc-controls"><select class="field" id="browseBucket" aria-label="頭文字"></select><input class="field" id="browseQuery" placeholder="一部の名前で絞り込む" aria-label="候補の絞り込み" maxlength="100"></div><p id="browseStatus" class="muted" role="status"></p><div id="browseResults" class="disc-results"></div><button class="smallbtn" id="discMore" type="button" hidden>次の50件</button></dialog>
 <dialog class="disc-dialog" id="discFound" aria-labelledby="discFoundTitle"><div class="disc-head"><h2 id="discFoundTitle">出会えたね！</h2><button class="smallbtn" id="closeDiscFound" type="button">閉じる</button></div><p id="discFoundAlbum"></p><p>欲しいリストに入れた曲を、このレコード盤で確認できました。</p><ul id="discFoundTracks"></ul></dialog>
+<dialog class="disc-dialog" id="variantDialog" aria-labelledby="variantTitle"><div class="disc-head"><h2 id="variantTitle">カバー・リミックス</h2><button class="smallbtn" id="closeVariants" type="button">閉じる</button></div><p class="note" id="variantOriginal"></p><div id="variantList"></div></dialog>
 <dialog class="disc-dialog disc-player" id="applePlayer" aria-labelledby="applePlayerTitle"><div class="disc-head"><h2 id="applePlayerTitle">Apple Musicで試聴</h2><button class="smallbtn" id="closeApplePlayer" type="button">閉じる</button></div><div id="applePlayerMount"></div><p class="note">プレイヤーの再生マークを押してください。Apple Music公式プレイヤー（米国カタログ）です。試聴の可否は地域・契約・端末により異なります。</p><a class="smallbtn" id="applePlayerExternal" target="_blank" rel="noopener noreferrer">Apple Musicで曲を開く</a></dialog>
-<script src="./discovery.js?v=4"></script>
+<script src="./discovery.js?v=5"></script>
 <script>
 const songs=["Smooth Operator","Your Love Is King","Hang On to Your Love","Frankie's First Affair","When Am I Going to Make a Living","Cherry Pie","Sally","I Will Be Your Friend","Why Can't We Live Together"];
 const MUSICBRAINZ_API='https://vinyl-library-api.d-a20041110.workers.dev';
@@ -83,11 +85,35 @@ function showApplePreview(page,embed,track){
 }
 $('closeApplePlayer').onclick=()=>$('applePlayer').close();
 $('applePlayer').addEventListener('close',()=>$('applePlayerMount').replaceChildren());
-const listenGroup=(artist,title,allowDirect=true)=>{
+function playbackButtons(links,caption){
  const g=document.createElement('span');g.className='disc-links';
- for(const [label,href,embed] of discovery.listenLinks(artist,title,allowDirect)){
-  if(embed){const b=document.createElement('button');b.className='smallbtn';b.type='button';b.textContent=label;b.onclick=()=>showApplePreview(href,embed,title+' · '+artist);g.append(b);continue;}
+ for(const [label,href,embed] of links){
+  if(embed){const b=document.createElement('button');b.className='smallbtn';b.type='button';b.textContent=label;b.onclick=()=>showApplePreview(href,embed,caption);g.append(b);continue;}
   const a=document.createElement('a');a.className='smallbtn';a.textContent=label;a.href=href;a.target='_blank';a.rel='noopener noreferrer';if(label==='フルサイズ視聴')a.setAttribute('aria-label','フルサイズ視聴（YouTube）');g.append(a);
+ }
+ return g;
+}
+function showVariants(artist,title,variants){
+ const dialog=$('variantDialog'),list=$('variantList');
+ $('variantOriginal').textContent='原曲：'+title+' · '+artist;
+ list.replaceChildren();
+ for(const item of variants){
+  const row=document.createElement('div');row.className='disc-variant-row';
+  const kind=document.createElement('p');kind.className='muted';kind.textContent=item.kind+'：'+item.performer;
+  const name=document.createElement('p');name.textContent=item.name;
+  row.append(kind,name,playbackButtons(item.links,item.name+' · '+item.performer));list.append(row);
+ }
+ if(!dialog.open)dialog.showModal();
+}
+$('closeVariants').onclick=()=>$('variantDialog').close();
+const listenGroup=(artist,title,allowDirect=true)=>{
+ const g=playbackButtons(discovery.listenLinks(artist,title,allowDirect),title+' · '+artist);
+ const variants=discovery.trackAlternates(artist,title,allowDirect);
+ if(variants.length&&typeof $('variantDialog').showModal==='function'){
+  const wrap=document.createElement('span');wrap.className='disc-variant-control';
+  const b=document.createElement('button');b.type='button';b.className='smallbtn';b.textContent='カバー・リミックス';
+  b.setAttribute('aria-haspopup','dialog');b.onclick=()=>showVariants(artist,title,variants);
+  wrap.append(b);g.append(wrap);
  }
  return g;
 };

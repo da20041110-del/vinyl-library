@@ -91,3 +91,16 @@ test('verified search songs offer preview and full-size playback only for the ex
   }
  }
 });
+
+test('cover and remix links only attach to verified originals and keep their own credits',()=>{
+ const [cover]=d.trackAlternates('Radiohead','Creep');
+ assert.equal(cover.kind,'カバー');assert.match(cover.performer,/Haley Reinhart/);assert.match(cover.links[0][2],/988683296$/);
+ assert.equal(cover.links[1][1],'https://www.youtube.com/watch?v=MGkn8cWhH3o');
+ const [remix]=d.trackAlternates('Soul For Real','Every Little Thing I Do');
+ assert.equal(remix.kind,'リミックス');assert.match(remix.name,/Puff Daddy Mix/);assert.match(remix.links[0][2],/1727452884$/);
+ assert.equal(remix.links[1][1],'https://www.youtube.com/watch?v=Lzq6237Ss2Y');
+ for(const opts of [['TLC','Creep'],['Radiohead','Creep (Acoustic)'],['Radiohead','Creep',false],['Haley Reinhart','Creep']]){
+  assert.equal(d.trackAlternates(...opts).length,0);
+ }
+ assert.match(d.listenLinks('Radiohead','Creep')[1][1],/zFYEYRcjK2g$/);
+});
