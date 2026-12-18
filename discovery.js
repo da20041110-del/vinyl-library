@@ -61,6 +61,24 @@ function listenLinks(artist,title,allowDirect=true){
   ['YouTubeで探す','https://www.youtube.com/results?'+new URLSearchParams({search_query:q+' official audio'})]);
  return links;
 }
+// Explicit recording relationships only; never infer a cover from a shared title.
+const alternates=new Map([
+ [stableKey('Creep','Radiohead'),[
+  ['カバー',"Postmodern Jukebox feat. Haley Reinhart",'Creep (feat. Haley Reinhart)','creep-feat-haley-reinhart','988683296','MGkn8cWhH3o']
+ ]],
+ [stableKey('Every Little Thing I Do','Soul for Real'),[
+  ['リミックス','Soul for Real','Every Little Thing I Do (Puff Daddy Mix)','every-little-thing-i-do-puff-daddy-mix','1727452884','Lzq6237Ss2Y']
+ ]]
+]);
+function trackAlternates(artist,title,allowDirect=true){
+ if(!allowDirect)return [];
+ return (alternates.get(stableKey(title,artist))||[]).map(([kind,performer,name,slug,id,video])=>({
+  kind,performer,name,links:[
+   ['Apple Musicで試聴','https://music.apple.com/us/song/'+slug+'/'+id,'https://embed.music.apple.com/us/song/'+slug+'/'+id],
+   ['フルサイズ視聴','https://www.youtube.com/watch?v='+video]
+  ]
+ }));
+}
 function verifiedTracks(release){
  const result=[];
  for(const medium of Array.isArray(release?.media)?release.media:[]){
@@ -93,5 +111,5 @@ function sameArtist(credit,artist){const expected=creditKey(artist);return Boole
 function scopedArtistTracks(rows,artist){
  return (Array.isArray(rows)?rows:[]).filter(row=>row?.title&&sameArtist(row.artist,artist)).slice(0,50).map(row=>({title:row.title,artist,online:true}));
 }
-root.VinylDiscovery={sameArtist,scopedArtistTracks,norm,kana,stableKey,bucketOf,browseRows,listenLinks,verifiedTracks,verifiedWanted,touchConfirmed};
+root.VinylDiscovery={trackAlternates,sameArtist,scopedArtistTracks,norm,kana,stableKey,bucketOf,browseRows,listenLinks,verifiedTracks,verifiedWanted,touchConfirmed};
 })(typeof globalThis==='object'?globalThis:this);

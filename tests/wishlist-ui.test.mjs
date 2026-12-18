@@ -5,7 +5,7 @@ import vm from 'node:vm';
 const html=fs.readFileSync('index.html','utf8');
 const sw=fs.readFileSync('sw.js','utf8');
 const script=[...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map(x=>x[1]).find(x=>x.includes('function wantedPurchaseLinks'));
-test('all inline scripts and service worker parse',()=>{for(const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g))new vm.Script(m[1]);new vm.Script(sw);assert.ok(sw.includes('vinyl-library-shell-v19'))});
+test('all inline scripts and service worker parse',()=>{for(const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g))new vm.Script(m[1]);new vm.Script(sw);assert.ok(sw.includes('vinyl-library-shell-v20'))});
 function node(tag='div'){return {tag,children:[],classList:{add(){}},append(...x){this.children.push(...x)},querySelector(sel){return this[sel]??=(node(sel))},textContent:'',innerHTML:''}}
 test('wanted list link generation and rendering preserve saved data',()=>{
  const ctx=vm.createContext({listenGroup:()=>node(),URLSearchParams,document:{createElement:node},has:()=>true,data:{wanted:[{artist:'A & B',title:'Song (Remix)'}]},key:(a,b)=>a+b});
