@@ -31,11 +31,24 @@ test('popup only for exact artist and track version on a vinyl medium with expli
  assert.deepEqual(plain(d.verifiedWanted(release,wanted)),[tracks[0]]);
  assert.equal(d.verifiedWanted({title:'偽の盤',media:[]},wanted).length,0);
 });
-test('Apple link goes first; all links are user-click destinations retaining remix text',()=>{
- const links=d.listenLinks('A & B','Song (Puff Daddy Mix)');
+test('known Sade tracks expose a single official Apple player and exact YouTube release',()=>{
+ const links=d.listenLinks('Sade','Smooth Operator');
  assert.equal(new URL(links[0][1]).hostname,'music.apple.com');
- assert.equal(new URL(links[0][1]).searchParams.get('term'),'A & B Song (Puff Daddy Mix)');
- assert.equal(new URL(links[1][1]).hostname,'www.youtube.com');
+ assert.equal(new URL(links[0][2]).hostname,'embed.music.apple.com');
+ assert.equal(new URL(links[0][2]).pathname,'/us/song/smooth-operator/1524651263');
+ assert.equal(links[1][0],'フルサイズ視聴');
+ assert.equal(new URL(links[1][1]).searchParams.get('v'),'OPgmQc3OkFs');
+ for(const title of ['Smooth Operator','Your Love Is King','Hang On to Your Love',"Frankie’s First Affair",'When Am I Going to Make a Living','Cherry Pie','Sally','I Will Be Your Friend',"Why Can't We Live Together"]){
+  const canonical=title.replace('’',"'"), ls=d.listenLinks('Sade',canonical);
+  assert.equal(ls.length,2);assert.ok(/^https:\/\/embed\.music\.apple\.com\/us\/song\//.test(ls[0][2]));
+  assert.match(ls[1][1],/^https:\/\/www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]{11}$/);
+ }
+});
+test('unknown version remains an honest YouTube search, no substitution or audio fetch',()=>{
+ const links=d.listenLinks('Sade','Smooth Operator (Puff Daddy Mix)');
+ assert.equal(links.length,1);
+ assert.equal(links[0][0],'フルサイズ視聴（YouTube検索）');
+ assert.equal(new URL(links[0][1]).searchParams.get('search_query'),'Sade Smooth Operator (Puff Daddy Mix) official audio');
  assert.equal(d.listenLinks('','曲').length,0);
  assert.doesNotMatch(js,/fetch\(|new Audio|XMLHttpRequest/);
 });

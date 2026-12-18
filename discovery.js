@@ -22,13 +22,36 @@ function browseRows(rows,filters={}){
  matched.sort((a,b)=>(a.phonetic||a.name).localeCompare(b.phonetic||b.name,'ja',{numeric:true})||a.artist.localeCompare(b.artist,'ja'));
  return {rows:matched.slice(offset,offset+limit),total:matched.length,nextOffset:offset+limit<matched.length?offset+limit:null};
 }
+// Official catalog/artist pages; partial by design. Never match an unknown remix to the original.
+const appleTracks=new Map([
+ ['Sade','Smooth Operator','smooth-operator','1524651263'],
+ ['Sade','Your Love Is King','your-love-is-king','1524651267'],
+ ['Sade','Hang On to Your Love','hang-on-to-your-love','1524651273'],
+ ['Sade',"Frankie's First Affair",'frankies-first-affair','1524651274'],
+ ['Sade','When Am I Going to Make a Living','when-am-i-going-to-make-a-living','1524651577'],
+ ['Sade','Cherry Pie','cherry-pie','1524651706'],
+ ['Sade','Sally','sally','1524651779'],
+ ['Sade','I Will Be Your Friend','i-will-be-your-friend','1524651780'],
+ ['Sade',"Why Can't We Live Together",'why-cant-we-live-together','1524651907']
+].map(([artist,title,slug,id])=>[stableKey(title,artist),{
+ page:'https://music.apple.com/us/song/'+slug+'/'+id,
+ embed:'https://embed.music.apple.com/us/song/'+slug+'/'+id
+}]));
+const youtubeTracks=new Map([
+ ['Smooth Operator','OPgmQc3OkFs'],['Your Love Is King','TSXpYUPl1Hg'],
+ ['Hang On to Your Love','z2t9RmOe4K0'],["Frankie's First Affair",'ZU6JhRNWj7o'],
+ ['When Am I Going to Make a Living','PtDx82aOuBo'],['Cherry Pie','0kTDSRSqbio'],
+ ['Sally','K8N3gfuhdZQ'],['I Will Be Your Friend','uB-IwYVLVDA'],
+ ["Why Can't We Live Together",'iQI2-BJPA3I']
+].map(([title,id])=>[stableKey(title,'Sade'),id]));
 function listenLinks(artist,title){
  if(!norm(artist)||!norm(title))return [];
- const q=String(artist).trim()+' '+String(title).trim();
- return [
-  ['Apple Musicで探す','https://music.apple.com/jp/search?'+new URLSearchParams({term:q})],
-  ['YouTubeで探す','https://www.youtube.com/results?'+new URLSearchParams({search_query:q+' official audio'})]
- ];
+ const q=String(artist).trim()+' '+String(title).trim(),key=stableKey(title,artist);
+ const apple=appleTracks.get(key),video=youtubeTracks.get(key),links=[];
+ if(apple)links.push(['Apple Musicで試聴',apple.page,apple.embed]);
+ links.push(video?['フルサイズ視聴','https://www.youtube.com/watch?v='+video]:
+  ['フルサイズ視聴（YouTube検索）','https://www.youtube.com/results?'+new URLSearchParams({search_query:q+' official audio'})]);
+ return links;
 }
 function verifiedTracks(release){
  const result=[];
