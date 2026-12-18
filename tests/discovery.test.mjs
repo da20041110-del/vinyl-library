@@ -104,3 +104,15 @@ test('cover and remix links only attach to verified originals and keep their own
  }
  assert.match(d.listenLinks('Radiohead','Creep')[1][1],/zFYEYRcjK2g$/);
 });
+
+test('picker groups only verified versions when their original is in the same candidate scope',()=>{
+ const artist='Soul for Real',title='Every Little Thing I Do',known=title+' (Puff Daddy Mix)',unknown=title+' (Unknown Mix)';
+ const data=[{artist,title},{artist,title:known},{artist,title:unknown},{artist:'Other',title:known}];
+ const pick=opts=>d.browseRows(data,{kind:'track',groupAlternates:true,...opts});
+ const rows=plain(pick({artist}).rows.map(x=>x.title));
+ assert.deepEqual(rows,[title,unknown]);
+ assert.equal(pick({artist,query:'Puff Daddy'}).rows[0].title,title);
+ assert.equal(pick({artist:'Other'}).rows[0].title,known);
+ assert.equal(d.browseRows([data[1]],{kind:'track',groupAlternates:true,artist}).rows[0].title,known);
+ assert.equal(d.browseRows(data,{kind:'track',artist}).total,3);
+});

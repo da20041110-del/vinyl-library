@@ -21,6 +21,7 @@ main{padding:17px 15px}.eyebrow{font-size:10px;letter-spacing:.18em;color:var(--
 .home-tracks .track-toggle-label>span{color:inherit}
 .home-tracks[open] .track-toggle-show,.home-tracks:not([open]) .track-toggle-hide{display:none}
 .disc-variant-control{flex:1 0 100%}.disc-variant-row{border-top:1px solid #38382f;padding:12px 0 4px}.disc-variant-row p{margin:3px 0 7px;overflow-wrap:anywhere}
+.disc-candidate-row{display:grid;gap:2px}.disc-candidate-row>.disc-option{width:100%}.disc-candidate-row>.disc-candidate-variants{justify-self:end;min-height:44px;margin:2px 4px 4px}
 </style><script defer src="./acc-visit.js?v=3" data-app="vinyl" data-root="/vinyl-library/"></script>
 </head>
 <body><div class="app">
@@ -67,7 +68,7 @@ main{padding:17px 15px}.eyebrow{font-size:10px;letter-spacing:.18em;color:var(--
 <dialog class="disc-dialog" id="discFound" aria-labelledby="discFoundTitle"><div class="disc-head"><h2 id="discFoundTitle">出会えたね！</h2><button class="smallbtn" id="closeDiscFound" type="button">閉じる</button></div><p id="discFoundAlbum"></p><p>欲しいリストに入れた曲を、このレコード盤で確認できました。</p><ul id="discFoundTracks"></ul></dialog>
 <dialog class="disc-dialog" id="variantDialog" aria-labelledby="variantTitle"><div class="disc-head"><h2 id="variantTitle">カバー・リミックス</h2><button class="smallbtn" id="closeVariants" type="button">閉じる</button></div><p class="note" id="variantOriginal"></p><div id="variantList"></div></dialog>
 <dialog class="disc-dialog disc-player" id="applePlayer" aria-labelledby="applePlayerTitle"><div class="disc-head"><h2 id="applePlayerTitle">Apple Musicで試聴</h2><button class="smallbtn" id="closeApplePlayer" type="button">閉じる</button></div><div id="applePlayerMount"></div><p class="note">プレイヤーの再生マークを押してください。Apple Music公式プレイヤー（米国カタログ）です。試聴の可否は地域・契約・端末により異なります。</p><a class="smallbtn" id="applePlayerExternal" target="_blank" rel="noopener noreferrer">Apple Musicで曲を開く</a></dialog>
-<script src="./discovery.js?v=5"></script>
+<script src="./discovery.js?v=6"></script>
 <script>
 const songs=["Smooth Operator","Your Love Is King","Hang On to Your Love","Frankie's First Affair","When Am I Going to Make a Living","Cherry Pie","Sally","I Will Be Your Friend","Why Can't We Live Together"];
 const MUSICBRAINZ_API='https://vinyl-library-api.d-a20041110.workers.dev';
@@ -161,7 +162,7 @@ function drawBrowse(append=false){
  if(!append)browseOffset=0;
  const selected=browseKind==='track'?$('trackArtist').value.trim():'';
  $('browseArtistFilter').textContent=selected?'アーティスト：'+selected:'';
- const result=discovery.browseRows(candidateData(),{kind:browseKind,artist:selected,query:$('browseQuery').value,bucket:$('browseBucket').value,offset:browseOffset});
+ const result=discovery.browseRows(candidateData(),{kind:browseKind,groupAlternates:browseKind==='track'&&typeof $('variantDialog').showModal==='function',artist:selected,query:$('browseQuery').value,bucket:$('browseBucket').value,offset:browseOffset});
  const list=$('browseResults');if(!append)list.replaceChildren();
  for(const item of result.rows){
   const b=document.createElement('button');b.type='button';b.className='disc-option';b.textContent=item.name;
@@ -179,7 +180,17 @@ function drawBrowse(append=false){
    $('artistSuggestions').replaceChildren();$('trackSuggestions').replaceChildren();
    $('trackSearchStatus').textContent='候補を入力しました。「検索」でレコード盤を確認できます。';
    $('browseDialog').close();
-  };list.append(b);
+  };
+  const versions=browseKind==='track'?discovery.trackAlternates(item.artist,item.title):[];
+  if(versions.length&&typeof $('variantDialog').showModal==='function'){
+   const row=document.createElement('div');row.className='disc-candidate-row';
+   const more=document.createElement('button');more.type='button';more.className='smallbtn disc-candidate-variants';
+   more.textContent='Remix・カバー（'+versions.length+'）';
+   more.setAttribute('aria-haspopup','dialog');
+   more.setAttribute('aria-label',item.title+'の'+more.textContent);
+   more.onclick=()=>showVariants(item.artist,item.title,versions);
+   row.append(b,more);list.append(row);
+  }else list.append(b);
  }
  $('browseStatus').textContent=[result.total?list.childElementCount+' / '+result.total+'件'
    :selected?(artistBrowseController||onlineTrackStatus.startsWith('オンラインの曲を取得中')?'':'この一覧に曲がありません。曲名を直接入力して検索できます。'):'この一覧に候補がありません。名前を入力して検索することもできます。',onlineTrackStatus].filter(Boolean).join(' ');
