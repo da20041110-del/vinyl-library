@@ -1,0 +1,61 @@
+(function(root){
+'use strict';
+const norm=value=>String(value??'').normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase('en');
+const kana=value=>norm(value).replace(/[\u30a1-\u30f6]/g,c=>String.fromCharCode(c.charCodeAt(0)-96));
+const stableKey=(title,artist)=>JSON.stringify([norm(title),norm(artist)]);
+const kanaGroups=['あいうえおぁぃぅぇぉ','かきくけこがぎぐげご','さしすせそざじずぜぞ','たちつてとだぢづでどっ','なにぬねの','はひふへほばびぶべぼぱぴぷぺぽ','まみむめも','やゆよゃゅょ','らりるれろ','わをんゎ'];
+function bucketOf(value){const c=kana(value).charAt(0);if(/^[a-z]$/.test(c))return c.toUpperCase();if(/^\d$/.test(c))return '数字';return kanaGroups.find(x=>x.includes(c)&&c)?.charAt(0)||'その他'}
+function browseRows(rows,filters={}){
+ const limit=50,offset=Math.max(0,Math.trunc(Number(filters.offset)||0));
+ const input=Array.isArray(rows)?rows:[],tracks=filters.kind!=='artist',query=kana(filters.query);
+ const chosen=norm(filters.artist),dedup=new Map();
+ for(const raw of input){
+  const title=String(raw.title||'').trim(),artist=String(raw.artist||'').trim(),artistReading=String(raw.artistReading||'').trim(),reading=String(raw.reading||'').trim();
+  if(!artist||tracks&&!title||tracks&&chosen&&chosen!==norm(artist))continue;
+  const key=tracks?stableKey(title,artist):norm(artist),name=tracks?title:artist,phonetic=tracks?reading:artistReading;
+  if(dedup.has(key)&&!dedup.get(key).sample)continue;
+  const nameHead=bucketOf(name), readingHead=bucketOf(phonetic);
+  const buckets=phonetic&&readingHead!=='その他'?[nameHead==='その他'?readingHead:nameHead,readingHead]:[nameHead];
+  dedup.set(key,{title,artist,name,phonetic,sample:raw.sample===true,bucket:buckets[0],buckets});
+ }
+ const matched=[...dedup.values()].filter(r=>(!filters.bucket||filters.bucket==='all'||r.buckets.includes(filters.bucket))&&(!query||[r.name,r.phonetic,r.artist].some(x=>kana(x).includes(query))));
+ matched.sort((a,b)=>(a.phonetic||a.name).localeCompare(b.phonetic||b.name,'ja',{numeric:true})||a.artist.localeCompare(b.artist,'ja'));
+ return {rows:matched.slice(offset,offset+limit),total:matched.length,nextOffset:offset+limit<matched.length?offset+limit:null};
+}
+function listenLinks(artist,title){
+ if(!norm(artist)||!norm(title))return [];
+ const q=String(artist).trim()+' '+String(title).trim();
+ return [
+  ['Apple Musicで探す','https://music.apple.com/jp/search?'+new URLSearchParams({term:q})],
+  ['YouTubeで探す','https://www.youtube.com/results?'+new URLSearchParams({search_query:q+' official audio'})]
+ ];
+}
+function verifiedTracks(release){
+ const result=[];
+ for(const medium of Array.isArray(release?.media)?release.media:[]){
+  if(!/\bvinyl\b/i.test(String(medium?.format||'')))continue;
+  for(const track of Array.isArray(medium.tracks)?medium.tracks:[]){
+   const p=track?.recording, credit=Array.isArray(track?.['artist-credit'])&&track['artist-credit'].length?track['artist-credit']:p?.['artist-credit'];
+   const artist=(Array.isArray(credit)?credit:[]).map(c=>typeof c==='string'?c:(c?.name||c?.artist?.name||'')).join('').trim();
+   const title=String(track?.title||p?.title||'').trim();
+   if(artist&&title)result.push({artist,title});
+  }
+ }
+ return result;
+}
+function verifiedWanted(release,wanted){
+ const keys=new Set(verifiedTracks(release).map(x=>stableKey(x.title,x.artist))),seen=new Set();
+ return (Array.isArray(wanted)?wanted:[]).filter(x=>{
+  const id=stableKey(x?.title,x?.artist);
+  if(!keys.has(id)||seen.has(id))return false;
+  seen.add(id);return true;
+ });
+}
+function touchConfirmed(history,album){
+ const rows=Array.isArray(history)?history.filter(x=>x&&x.id&&x.id!==album.id):[];
+ const old=Array.isArray(history)?history.find(x=>x?.id===album.id):null;
+ const next=[{...album,pinned:old?.pinned===true},...rows];
+ return [...next.filter(x=>x.pinned).slice(0,30),...next.filter(x=>!x.pinned).slice(0,5)];
+}
+root.VinylDiscovery={norm,kana,stableKey,bucketOf,browseRows,listenLinks,verifiedTracks,verifiedWanted,touchConfirmed};
+})(typeof globalThis==='object'?globalThis:this);
