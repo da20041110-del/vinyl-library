@@ -2,7 +2,10 @@ name: Wishlist UI regression
 on:
   push:
     branches: ['experiment/wishlist-ui-production','main']
-    paths: ['index.html','sw.js','tests/wishlist-ui.test.mjs','.github/workflows/wishlist-ui.yml']
+    paths: ['index.html','sw.js','discovery.js','tests/**','.github/workflows/wishlist-ui.yml']
+  pull_request:
+    branches: ['main']
+    paths: ['index.html','sw.js','discovery.js','tests/**','.github/workflows/wishlist-ui.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,4 +18,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/wishlist-ui.test.mjs
+      - run: node --test tests/*.test.mjs
