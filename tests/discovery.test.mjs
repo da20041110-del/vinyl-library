@@ -47,7 +47,7 @@ test('known Sade tracks expose a single official Apple player and exact YouTube 
 test('unknown version remains an honest YouTube search, no substitution or audio fetch',()=>{
  const links=d.listenLinks('Sade','Smooth Operator (Puff Daddy Mix)');
  assert.equal(links.length,1);
- assert.equal(links[0][0],'フルサイズ視聴（YouTube検索）');
+ assert.equal(links[0][0],'YouTubeで探す');
  assert.equal(new URL(links[0][1]).searchParams.get('search_query'),'Sade Smooth Operator (Puff Daddy Mix) official audio');
  assert.equal(d.listenLinks('','曲').length,0);
  assert.doesNotMatch(js,/fetch\(|new Audio|XMLHttpRequest/);
@@ -73,4 +73,21 @@ test('scoped online candidates reject a different artist, a cover, and missing c
  assert.deepEqual(plain(result.rows.map(x=>[x.name,x.artist,x.online])),[['Creep','Radiohead',true],['Fake Plastic Trees','Radiohead',true]]);
  assert.equal(d.sameArtist('TLC','Radiohead'),false);
  assert.equal(d.sameArtist('あ','か'),false);
+});
+
+test('verified search songs offer preview and full-size playback only for the exact artist and title',()=>{
+ for(const [artist,title,apple,video] of [
+  ['Radiohead','Creep','1097862231','zFYEYRcjK2g'],['Michael Jackson','Billie Jean','269573364','Kr4EQDVETuA'],
+  ['Soul for Real','Every Little Thing I Do','1443842194','MhcF1oDBjmk'],['TLC','No Scrubs','309066884','q3MkrF5fPew']
+ ]){
+  const rows=d.listenLinks(artist,title);
+  assert.equal(rows[0][0],'Apple Musicで試聴');
+  assert.equal(new URL(rows[0][2]).host,'embed.music.apple.com');
+  assert.ok(rows[0][2].endsWith('/'+apple));
+  assert.equal(rows[1][0],'フルサイズ視聴');
+  assert.equal(rows[1][1],'https://www.youtube.com/watch?v='+video);
+  for(const list of [d.listenLinks(artist,title+' (Live)'),d.listenLinks('Cover Artist',title),d.listenLinks(artist,title,false)]){
+   assert.equal(list.length,1);assert.equal(list[0][0],'YouTubeで探す');
+  }
+ }
 });
