@@ -23,7 +23,15 @@ function browseRows(rows,filters={}){
  return {rows:matched.slice(offset,offset+limit),total:matched.length,nextOffset:offset+limit<matched.length?offset+limit:null};
 }
 // Official catalog/artist pages; partial by design. Never match an unknown remix to the original.
+// These pairs were checked against the official studio album on both services.
+const verifiedStudioTracks=[
+ ['Radiohead','Creep','creep','1097862231','zFYEYRcjK2g'], // Pablo Honey
+ ['Michael Jackson','Billie Jean','billie-jean','269573364','Kr4EQDVETuA'], // Thriller
+ ['Soul for Real','Every Little Thing I Do','every-little-thing-i-do','1443842194','MhcF1oDBjmk'], // Candy Rain
+ ['TLC','No Scrubs','no-scrubs','309066884','q3MkrF5fPew'] // FanMail
+];
 const appleTracks=new Map([
+ ...verifiedStudioTracks,
  ['Sade','Smooth Operator','smooth-operator','1524651263'],
  ['Sade','Your Love Is King','your-love-is-king','1524651267'],
  ['Sade','Hang On to Your Love','hang-on-to-your-love','1524651273'],
@@ -43,14 +51,14 @@ const youtubeTracks=new Map([
  ['When Am I Going to Make a Living','PtDx82aOuBo'],['Cherry Pie','0kTDSRSqbio'],
  ['Sally','K8N3gfuhdZQ'],['I Will Be Your Friend','uB-IwYVLVDA'],
  ["Why Can't We Live Together",'iQI2-BJPA3I']
-].map(([title,id])=>[stableKey(title,'Sade'),id]));
-function listenLinks(artist,title){
+].map(([title,id])=>[stableKey(title,'Sade'),id]).concat(verifiedStudioTracks.map(([artist,title,,,id])=>[stableKey(title,artist),id])));
+function listenLinks(artist,title,allowDirect=true){
  if(!norm(artist)||!norm(title))return [];
  const q=String(artist).trim()+' '+String(title).trim(),key=stableKey(title,artist);
- const apple=appleTracks.get(key),video=youtubeTracks.get(key),links=[];
+ const apple=allowDirect&&appleTracks.get(key),video=allowDirect&&youtubeTracks.get(key),links=[];
  if(apple)links.push(['Apple Musicで試聴',apple.page,apple.embed]);
  links.push(video?['フルサイズ視聴','https://www.youtube.com/watch?v='+video]:
-  ['フルサイズ視聴（YouTube検索）','https://www.youtube.com/results?'+new URLSearchParams({search_query:q+' official audio'})]);
+  ['YouTubeで探す','https://www.youtube.com/results?'+new URLSearchParams({search_query:q+' official audio'})]);
  return links;
 }
 function verifiedTracks(release){
